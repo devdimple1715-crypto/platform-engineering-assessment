@@ -1,0 +1,57 @@
+# Defaults. The tenant onboarding file is layered on top (ApplicationSet valueFiles),
+# and the platform injects the `platform.*` block via Helm parameters.
+name: ""
+costCenter: ""
+tier: standard
+compliance: none
+owners:
+  ssoRoleArn: ""
+  slack: ""
+  email: ""
+viewerRoles: []
+
+quota:
+  requestsCpu: "8"
+  requestsMemory: 16Gi
+  limitsCpu: "16"
+  limitsMemory: 32Gi
+  pods: "100"
+  services: "20"
+  pvcs: "10"
+  storage: 100Gi
+
+# Applied to containers that omit requests/limits (Kyverno also requires them).
+limitRange:
+  defaultRequest: { cpu: 100m, memory: 128Mi }
+  default: { cpu: 500m, memory: 512Mi }
+  max: { cpu: "8", memory: 32Gi }
+
+dedicatedPool:
+  instanceCategories: [c, m, r]
+  capacityTypes: [spot, on-demand]
+  cpuLimit: "64"
+
+network:
+  allowIngressFromNamespaces: []
+  allowEgressCidrs: []
+
+database:
+  enabled: false
+
+ecrRepositories: []
+github:
+  repositories: []
+gitops:
+  repoURL: ""
+  path: overlays
+
+platform:
+  name: platform-prod
+  clusterName: platform-prod
+  awsAccountId: "111122223333"
+  region: eu-central-1
+  vpcCidr: 10.0.0.0/16
+  rdsCidrs: [10.0.4.0/24, 10.0.5.0/24, 10.0.6.0/24]
+  ingressNamespace: ingress
+  observabilityNamespace: observability
+  argocdNamespace: argocd

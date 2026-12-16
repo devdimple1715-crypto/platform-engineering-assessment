@@ -1,0 +1,87 @@
+{{- $ns := .Values.name -}}
+# Developers: manage workloads in their namespace, read (not write) quota/netpol/RBAC.
+# NO access to Secrets (they come from Secrets Manager via External Secrets),
+# NO pods/exec in compliance-tagged namespaces.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: tenant-developer
+  namespace: {{ $ns }}
+  labels:
+    {{- include "tenant.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["", "apps", "batch", "autoscaling", "policy"]
+    resources: [pods, pods/log, services, endpoints, configmaps, persistentvolumeclaims, events,
+                deployments, replicasets, statefulsets, daemonsets, jobs, cronjobs,
+                horizontalpodautoscalers, poddisruptionbudgets, serviceaccounts]
+    verbs: [get, list, watch]
+  - apiGroups: ["", "apps", "batch", "autoscaling", "policy"]
+    resources: [deployments/scale, statefulsets/scale, pods]
+    verbs: [patch, delete]   # restart / scale for incident response; GitOps owns the rest
+{{- if eq .Values.compliance "none" }}
+  - apiGroups: [""]
+    resources: [pods/exec, pods/portforward]
+    verbs: [create]
+{{- end }}
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses, networkpolicies]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [resourcequotas, limitranges]
+    verbs: [get, list, watch]
+  - apiGroups: [external-secrets.io]
+    resources: [externalsecrets]
+    verbs: [get, list, watch]
+  - apiGroups: [argoproj.io]
+    resources: [applications]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tenant-developers
+  namespace: {{ $ns }}
+subjects:
+  - kind: Group
+    apiGroup: rbac.authorization.k8s.io
+    name: tenant:{{ $ns }}:developers   # mapped from the team SSO role by EKS Access Entry
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tenant-developer
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tenant-viewers
+  namespace: {{ $ns }}
+subjects:
+  - kind: Group
+    apiGroup: rbac.authorization.k8s.io
+    name: tenant:{{ $ns }}:viewers
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: view
+---
+# Workload identity (bound to an IAM role via EKS Pod Identity association in Terraform).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $ns }}-workload
+  namespace: {{ $ns }}
+  labels:
+    {{- include "tenant.labels" . | nindent 4 }}
+automountServiceAccountToken: false
+---
+# Used only by the namespaced SecretStore (IRSA, scoped to tenants/<name>/* secrets).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: external-secrets
+  namespace: {{ $ns }}
+  labels:
+    {{- include "tenant.labels" . | nindent 4 }}
+  annotations:
+    eks.amazonaws.com/role-arn: arn:aws:iam::{{ .Values.platform.awsAccountId }}:role/{{ .Values.platform.name }}-tenant-{{ $ns }}-secrets
+automountServiceAccountToken: false

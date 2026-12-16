@@ -1,0 +1,37 @@
+# ---------------------------------------------------------------------------
+# Tenant onboarding file — the ONLY file a team submits (via PR) to get a fully
+# isolated environment. Consumed by:
+#   * Terraform  (environments/*/tenants.tf)   -> IAM, KMS, ECR, secrets, access entry
+#   * ArgoCD     (ApplicationSet "tenants")     -> namespace, quota, netpol, RBAC, AppProject
+# Schema: ../k8s/charts/tenant/values.schema.json  (validated in CI)
+# ---------------------------------------------------------------------------
+name: payments
+costCenter: CC-1042
+tier: standard            # standard = shared Karpenter pool | dedicated = own tainted NodePool
+compliance: pci           # none | pci | gdpr-sensitive  (drives extra Kyverno policies + alert routing)
+owners:
+  ssoRoleArn: arn:aws:iam::111122223333:role/aws-reserved/sso.amazonaws.com/eu-central-1/AWSReservedSSO_team-payments_0123456789abcdef
+  slack: "#team-payments-alerts"
+  email: payments-oncall@example.com
+viewerRoles: []
+quota:
+  requestsCpu: "40"
+  requestsMemory: 80Gi
+  limitsCpu: "80"
+  limitsMemory: 160Gi
+  pods: "300"
+  services: "40"
+  pvcs: "20"
+  storage: 500Gi
+network:
+  allowIngressFromNamespaces: [checkout]   # cross-tenant calls must be explicit
+  allowEgressCidrs:                        # external APIs (PSP); everything else denied
+    - 203.0.113.0/24
+database:
+  enabled: true
+ecrRepositories: [payments-api, payments-worker]
+github:
+  repositories: [example-org/payments-api, example-org/payments-worker]
+gitops:
+  repoURL: https://github.com/example-org/payments-deploy.git
+  path: overlays

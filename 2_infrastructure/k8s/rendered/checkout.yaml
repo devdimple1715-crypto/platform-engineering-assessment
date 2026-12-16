@@ -1,0 +1,405 @@
+---
+# Source: tenant/templates/namespace.yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: checkout
+  labels:
+    app.kubernetes.io/managed-by: argocd
+    platform.example.io/tenant: checkout
+    platform.example.io/cost-center: CC-1007
+    platform.example.io/tier: standard
+    platform.example.io/compliance: none
+    # Pod Security Admission: restricted profile enforced (not just warned).
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+    # Read by the OTel k8sattributes processor -> tenant.id on every signal.
+    tenant.id: checkout
+  annotations:
+    platform.example.io/owner-slack: "#team-checkout-alerts"
+    platform.example.io/owner-email: "checkout-oncall@example.com"
+---
+# Source: tenant/templates/networkpolicies.yaml
+# 1) Default deny ALL ingress + egress. Everything below is an explicit allow.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: checkout
+  labels:
+    app.kubernetes.io/managed-by: argocd
+    platform.example.io/tenant: checkout
+    platform.example.io/cost-center: CC-1007
+    platform.example.io/tier: standard
+    platform.example.io/compliance: none
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# Source: tenant/templates/networkpolicies.yaml
+# 2) DNS to CoreDNS only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns
+  namespace: checkout
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+---
+# Source: tenant/templates/networkpolicies.yaml
+# 3) Intra-namespace traffic.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-same-namespace
+  namespace: checkout
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector: {}
+  egress:
+    - to:
+        - podSelector: {}
+---
+# Source: tenant/templates/networkpolicies.yaml
+# 4) Ingress from the shared ingress controller (ALB -> pods) and metrics scraping.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-platform-ingress
+  namespace: checkout
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: observability
+    # ALB in IP mode targets pod IPs directly from the VPC (public subnets).
+    - from:
+        - ipBlock:
+            cidr: 10.0.0.0/16
+      ports:
+        - { protocol: TCP, port: 8080 }
+---
+# Source: tenant/templates/networkpolicies.yaml
+# 5) Egress to the OTel gateway (OTLP) so app telemetry flows out.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-otel-egress
+  namespace: checkout
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: observability
+      ports:
+        - { protocol: TCP, port: 4317 }
+        - { protocol: TCP, port: 4318 }
+---
+# Source: tenant/templates/networkpolicies.yaml
+# 6) Egress to AWS APIs via VPC interface endpoints (in-VPC, 443) — STS, Secrets Manager,
+#    S3 gateway endpoint, KMS. Kept to the VPC CIDR so it cannot reach the internet.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-aws-endpoints
+  namespace: checkout
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 10.0.0.0/16
+      ports:
+        - { protocol: TCP, port: 443 }
+---
+# Source: tenant/templates/networkpolicies.yaml
+# 7) PostgreSQL on the RDS (database) subnets only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-rds
+  namespace: checkout
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 10.0.4.0/24
+        - ipBlock:
+            cidr: 10.0.5.0/24
+        - ipBlock:
+            cidr: 10.0.6.0/24
+      ports:
+        - { protocol: TCP, port: 5432 }
+---
+# Source: tenant/templates/quota.yaml
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: tenant-quota
+  namespace: checkout
+  labels:
+    app.kubernetes.io/managed-by: argocd
+    platform.example.io/tenant: checkout
+    platform.example.io/cost-center: CC-1007
+    platform.example.io/tier: standard
+    platform.example.io/compliance: none
+spec:
+  hard:
+    requests.cpu: "24"
+    requests.memory: "48Gi"
+    limits.cpu: "48"
+    limits.memory: "96Gi"
+    pods: "200"
+    services: "30"
+    services.loadbalancers: "0"   # all ingress goes through the shared, WAF-protected ALB
+    services.nodeports: "0"
+    persistentvolumeclaims: "10"
+    requests.storage: "200Gi"
+---
+# Source: tenant/templates/quota.yaml
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: tenant-defaults
+  namespace: checkout
+  labels:
+    app.kubernetes.io/managed-by: argocd
+    platform.example.io/tenant: checkout
+    platform.example.io/cost-center: CC-1007
+    platform.example.io/tier: standard
+    platform.example.io/compliance: none
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: 100m
+        memory: 128Mi
+      default:
+        cpu: 500m
+        memory: 512Mi
+      max:
+        cpu: "8"
+        memory: 32Gi
+    - type: PersistentVolumeClaim
+      max:
+        storage: 500Gi
+---
+# Source: tenant/templates/rbac.yaml
+# Workload identity (bound to an IAM role via EKS Pod Identity association in Terraform).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: checkout-workload
+  namespace: checkout
+  labels:
+    app.kubernetes.io/managed-by: argocd
+    platform.example.io/tenant: checkout
+    platform.example.io/cost-center: CC-1007
+    platform.example.io/tier: standard
+    platform.example.io/compliance: none
+automountServiceAccountToken: false
+---
+# Source: tenant/templates/rbac.yaml
+# Used only by the namespaced SecretStore (IRSA, scoped to tenants/<name>/* secrets).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: external-secrets
+  namespace: checkout
+  labels:
+    app.kubernetes.io/managed-by: argocd
+    platform.example.io/tenant: checkout
+    platform.example.io/cost-center: CC-1007
+    platform.example.io/tier: standard
+    platform.example.io/compliance: none
+  annotations:
+    eks.amazonaws.com/role-arn: arn:aws:iam::111122223333:role/platform-prod-tenant-checkout-secrets
+automountServiceAccountToken: false
+---
+# Source: tenant/templates/rbac.yaml
+# Developers: manage workloads in their namespace, read (not write) quota/netpol/RBAC.
+# NO access to Secrets (they come from Secrets Manager via External Secrets),
+# NO pods/exec in compliance-tagged namespaces.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: tenant-developer
+  namespace: checkout
+  labels:
+    app.kubernetes.io/managed-by: argocd
+    platform.example.io/tenant: checkout
+    platform.example.io/cost-center: CC-1007
+    platform.example.io/tier: standard
+    platform.example.io/compliance: none
+rules:
+  - apiGroups: ["", "apps", "batch", "autoscaling", "policy"]
+    resources: [pods, pods/log, services, endpoints, configmaps, persistentvolumeclaims, events,
+                deployments, replicasets, statefulsets, daemonsets, jobs, cronjobs,
+                horizontalpodautoscalers, poddisruptionbudgets, serviceaccounts]
+    verbs: [get, list, watch]
+  - apiGroups: ["", "apps", "batch", "autoscaling", "policy"]
+    resources: [deployments/scale, statefulsets/scale, pods]
+    verbs: [patch, delete]   # restart / scale for incident response; GitOps owns the rest
+  - apiGroups: [""]
+    resources: [pods/exec, pods/portforward]
+    verbs: [create]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses, networkpolicies]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [resourcequotas, limitranges]
+    verbs: [get, list, watch]
+  - apiGroups: [external-secrets.io]
+    resources: [externalsecrets]
+    verbs: [get, list, watch]
+  - apiGroups: [argoproj.io]
+    resources: [applications]
+    verbs: [get, list, watch]
+---
+# Source: tenant/templates/rbac.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tenant-developers
+  namespace: checkout
+subjects:
+  - kind: Group
+    apiGroup: rbac.authorization.k8s.io
+    name: tenant:checkout:developers   # mapped from the team SSO role by EKS Access Entry
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tenant-developer
+---
+# Source: tenant/templates/rbac.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tenant-viewers
+  namespace: checkout
+subjects:
+  - kind: Group
+    apiGroup: rbac.authorization.k8s.io
+    name: tenant:checkout:viewers
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: view
+---
+# Source: tenant/templates/appproject.yaml
+# One ArgoCD AppProject per tenant: can deploy ONLY from its own repos, ONLY into its
+# own namespace, and can NEVER create cluster-scoped or isolation-critical objects.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: checkout
+  namespace: argocd
+  labels:
+    app.kubernetes.io/managed-by: argocd
+    platform.example.io/tenant: checkout
+    platform.example.io/cost-center: CC-1007
+    platform.example.io/tier: standard
+    platform.example.io/compliance: none
+spec:
+  description: Tenant checkout (CC-1007)
+  sourceRepos:
+    - "https://github.com/example-org/checkout-deploy.git"
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: checkout
+  clusterResourceWhitelist: []
+  namespaceResourceBlacklist:
+    - { group: "", kind: ResourceQuota }
+    - { group: "", kind: LimitRange }
+    - { group: networking.k8s.io, kind: NetworkPolicy }
+    - { group: rbac.authorization.k8s.io, kind: Role }
+    - { group: rbac.authorization.k8s.io, kind: RoleBinding }
+    - { group: external-secrets.io, kind: SecretStore }
+  roles:
+    - name: developers
+      description: Team members can sync/rollback their own apps
+      policies:
+        - p, proj:checkout:developers, applications, get, checkout/*, allow
+        - p, proj:checkout:developers, applications, sync, checkout/*, allow
+        - p, proj:checkout:developers, applications, action/*, checkout/*, allow
+      groups:
+        - tenant:checkout:developers
+  orphanedResources:
+    warn: true
+---
+# Source: tenant/templates/externalsecrets.yaml
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: rds-credentials
+  namespace: checkout
+  labels:
+    app.kubernetes.io/managed-by: argocd
+    platform.example.io/tenant: checkout
+    platform.example.io/cost-center: CC-1007
+    platform.example.io/tier: standard
+    platform.example.io/compliance: none
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: SecretStore
+    name: aws-secrets-manager
+  target:
+    name: rds-credentials
+    creationPolicy: Owner
+  dataFrom:
+    - extract:
+        key: tenants/checkout/rds
+---
+# Source: tenant/templates/externalsecrets.yaml
+# Namespaced SecretStore: authenticates as THIS namespace's SA (IRSA), so the shared
+# ESO controller can only ever read tenants/<name>/* from Secrets Manager.
+apiVersion: external-secrets.io/v1
+kind: SecretStore
+metadata:
+  name: aws-secrets-manager
+  namespace: checkout
+  labels:
+    app.kubernetes.io/managed-by: argocd
+    platform.example.io/tenant: checkout
+    platform.example.io/cost-center: CC-1007
+    platform.example.io/tier: standard
+    platform.example.io/compliance: none
+spec:
+  provider:
+    aws:
+      service: SecretsManager
+      region: eu-central-1
+      auth:
+        jwt:
+          serviceAccountRef:
+            name: external-secrets

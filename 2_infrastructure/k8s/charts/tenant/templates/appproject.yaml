@@ -1,0 +1,36 @@
+{{- $ns := .Values.name -}}
+# One ArgoCD AppProject per tenant: can deploy ONLY from its own repos, ONLY into its
+# own namespace, and can NEVER create cluster-scoped or isolation-critical objects.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: {{ $ns }}
+  namespace: {{ .Values.platform.argocdNamespace }}
+  labels:
+    {{- include "tenant.labels" . | nindent 4 }}
+spec:
+  description: Tenant {{ $ns }} ({{ .Values.costCenter }})
+  sourceRepos:
+    - {{ .Values.gitops.repoURL | quote }}
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: {{ $ns }}
+  clusterResourceWhitelist: []
+  namespaceResourceBlacklist:
+    - { group: "", kind: ResourceQuota }
+    - { group: "", kind: LimitRange }
+    - { group: networking.k8s.io, kind: NetworkPolicy }
+    - { group: rbac.authorization.k8s.io, kind: Role }
+    - { group: rbac.authorization.k8s.io, kind: RoleBinding }
+    - { group: external-secrets.io, kind: SecretStore }
+  roles:
+    - name: developers
+      description: Team members can sync/rollback their own apps
+      policies:
+        - p, proj:{{ $ns }}:developers, applications, get, {{ $ns }}/*, allow
+        - p, proj:{{ $ns }}:developers, applications, sync, {{ $ns }}/*, allow
+        - p, proj:{{ $ns }}:developers, applications, action/*, {{ $ns }}/*, allow
+      groups:
+        - tenant:{{ $ns }}:developers
+  orphanedResources:
+    warn: true

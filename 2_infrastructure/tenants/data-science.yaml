@@ -1,0 +1,35 @@
+# Noisy, bursty batch tenant -> "dedicated" tier: its own Karpenter NodePool with a
+# taint only this namespace may tolerate (enforced by Kyverno), so it can't starve others.
+name: data-science
+costCenter: CC-2200
+tier: dedicated
+compliance: gdpr-sensitive
+owners:
+  ssoRoleArn: arn:aws:iam::111122223333:role/aws-reserved/sso.amazonaws.com/eu-central-1/AWSReservedSSO_team-data-science_0123456789abcdef
+  slack: "#team-ds-alerts"
+  email: ds-oncall@example.com
+viewerRoles: []
+quota:
+  requestsCpu: "128"
+  requestsMemory: 512Gi
+  limitsCpu: "256"
+  limitsMemory: 1Ti
+  pods: "500"
+  services: "20"
+  pvcs: "50"
+  storage: 4Ti
+dedicatedPool:
+  instanceCategories: [c, m, r]
+  capacityTypes: [spot, on-demand]
+  cpuLimit: "256"
+network:
+  allowIngressFromNamespaces: []
+  allowEgressCidrs: []
+database:
+  enabled: false
+ecrRepositories: [ds-jobs]
+github:
+  repositories: [example-org/ds-pipelines]
+gitops:
+  repoURL: https://github.com/example-org/ds-deploy.git
+  path: overlays

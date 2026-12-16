@@ -1,0 +1,29 @@
+name: checkout
+costCenter: CC-1007
+tier: standard
+compliance: none
+owners:
+  ssoRoleArn: arn:aws:iam::111122223333:role/aws-reserved/sso.amazonaws.com/eu-central-1/AWSReservedSSO_team-checkout_0123456789abcdef
+  slack: "#team-checkout-alerts"
+  email: checkout-oncall@example.com
+viewerRoles: []
+quota:
+  requestsCpu: "24"
+  requestsMemory: 48Gi
+  limitsCpu: "48"
+  limitsMemory: 96Gi
+  pods: "200"
+  services: "30"
+  pvcs: "10"
+  storage: 200Gi
+network:
+  allowIngressFromNamespaces: []
+  allowEgressCidrs: []
+database:
+  enabled: true
+ecrRepositories: [checkout-web, checkout-api]
+github:
+  repositories: [example-org/checkout]
+gitops:
+  repoURL: https://github.com/example-org/checkout-deploy.git
+  path: overlays

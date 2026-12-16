@@ -1,0 +1,405 @@
+---
+# Source: tenant/templates/namespace.yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: data-science
+  labels:
+    app.kubernetes.io/managed-by: argocd
+    platform.example.io/tenant: data-science
+    platform.example.io/cost-center: CC-2200
+    platform.example.io/tier: dedicated
+    platform.example.io/compliance: gdpr-sensitive
+    # Pod Security Admission: restricted profile enforced (not just warned).
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+    # Read by the OTel k8sattributes processor -> tenant.id on every signal.
+    tenant.id: data-science
+  annotations:
+    platform.example.io/owner-slack: "#team-ds-alerts"
+    platform.example.io/owner-email: "ds-oncall@example.com"
+---
+# Source: tenant/templates/networkpolicies.yaml
+# 1) Default deny ALL ingress + egress. Everything below is an explicit allow.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: data-science
+  labels:
+    app.kubernetes.io/managed-by: argocd
+    platform.example.io/tenant: data-science
+    platform.example.io/cost-center: CC-2200
+    platform.example.io/tier: dedicated
+    platform.example.io/compliance: gdpr-sensitive
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# Source: tenant/templates/networkpolicies.yaml
+# 2) DNS to CoreDNS only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns
+  namespace: data-science
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+---
+# Source: tenant/templates/networkpolicies.yaml
+# 3) Intra-namespace traffic.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-same-namespace
+  namespace: data-science
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector: {}
+  egress:
+    - to:
+        - podSelector: {}
+---
+# Source: tenant/templates/networkpolicies.yaml
+# 4) Ingress from the shared ingress controller (ALB -> pods) and metrics scraping.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-platform-ingress
+  namespace: data-science
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: observability
+    # ALB in IP mode targets pod IPs directly from the VPC (public subnets).
+    - from:
+        - ipBlock:
+            cidr: 10.0.0.0/16
+      ports:
+        - { protocol: TCP, port: 8080 }
+---
+# Source: tenant/templates/networkpolicies.yaml
+# 5) Egress to the OTel gateway (OTLP) so app telemetry flows out.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-otel-egress
+  namespace: data-science
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: observability
+      ports:
+        - { protocol: TCP, port: 4317 }
+        - { protocol: TCP, port: 4318 }
+---
+# Source: tenant/templates/networkpolicies.yaml
+# 6) Egress to AWS APIs via VPC interface endpoints (in-VPC, 443) — STS, Secrets Manager,
+#    S3 gateway endpoint, KMS. Kept to the VPC CIDR so it cannot reach the internet.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-aws-endpoints
+  namespace: data-science
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 10.0.0.0/16
+      ports:
+        - { protocol: TCP, port: 443 }
+---
+# Source: tenant/templates/quota.yaml
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: tenant-quota
+  namespace: data-science
+  labels:
+    app.kubernetes.io/managed-by: argocd
+    platform.example.io/tenant: data-science
+    platform.example.io/cost-center: CC-2200
+    platform.example.io/tier: dedicated
+    platform.example.io/compliance: gdpr-sensitive
+spec:
+  hard:
+    requests.cpu: "128"
+    requests.memory: "512Gi"
+    limits.cpu: "256"
+    limits.memory: "1Ti"
+    pods: "500"
+    services: "20"
+    services.loadbalancers: "0"   # all ingress goes through the shared, WAF-protected ALB
+    services.nodeports: "0"
+    persistentvolumeclaims: "50"
+    requests.storage: "4Ti"
+---
+# Source: tenant/templates/quota.yaml
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: tenant-defaults
+  namespace: data-science
+  labels:
+    app.kubernetes.io/managed-by: argocd
+    platform.example.io/tenant: data-science
+    platform.example.io/cost-center: CC-2200
+    platform.example.io/tier: dedicated
+    platform.example.io/compliance: gdpr-sensitive
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: 100m
+        memory: 128Mi
+      default:
+        cpu: 500m
+        memory: 512Mi
+      max:
+        cpu: "8"
+        memory: 32Gi
+    - type: PersistentVolumeClaim
+      max:
+        storage: 500Gi
+---
+# Source: tenant/templates/rbac.yaml
+# Workload identity (bound to an IAM role via EKS Pod Identity association in Terraform).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: data-science-workload
+  namespace: data-science
+  labels:
+    app.kubernetes.io/managed-by: argocd
+    platform.example.io/tenant: data-science
+    platform.example.io/cost-center: CC-2200
+    platform.example.io/tier: dedicated
+    platform.example.io/compliance: gdpr-sensitive
+automountServiceAccountToken: false
+---
+# Source: tenant/templates/rbac.yaml
+# Used only by the namespaced SecretStore (IRSA, scoped to tenants/<name>/* secrets).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: external-secrets
+  namespace: data-science
+  labels:
+    app.kubernetes.io/managed-by: argocd
+    platform.example.io/tenant: data-science
+    platform.example.io/cost-center: CC-2200
+    platform.example.io/tier: dedicated
+    platform.example.io/compliance: gdpr-sensitive
+  annotations:
+    eks.amazonaws.com/role-arn: arn:aws:iam::111122223333:role/platform-prod-tenant-data-science-secrets
+automountServiceAccountToken: false
+---
+# Source: tenant/templates/rbac.yaml
+# Developers: manage workloads in their namespace, read (not write) quota/netpol/RBAC.
+# NO access to Secrets (they come from Secrets Manager via External Secrets),
+# NO pods/exec in compliance-tagged namespaces.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: tenant-developer
+  namespace: data-science
+  labels:
+    app.kubernetes.io/managed-by: argocd
+    platform.example.io/tenant: data-science
+    platform.example.io/cost-center: CC-2200
+    platform.example.io/tier: dedicated
+    platform.example.io/compliance: gdpr-sensitive
+rules:
+  - apiGroups: ["", "apps", "batch", "autoscaling", "policy"]
+    resources: [pods, pods/log, services, endpoints, configmaps, persistentvolumeclaims, events,
+                deployments, replicasets, statefulsets, daemonsets, jobs, cronjobs,
+                horizontalpodautoscalers, poddisruptionbudgets, serviceaccounts]
+    verbs: [get, list, watch]
+  - apiGroups: ["", "apps", "batch", "autoscaling", "policy"]
+    resources: [deployments/scale, statefulsets/scale, pods]
+    verbs: [patch, delete]   # restart / scale for incident response; GitOps owns the rest
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses, networkpolicies]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [resourcequotas, limitranges]
+    verbs: [get, list, watch]
+  - apiGroups: [external-secrets.io]
+    resources: [externalsecrets]
+    verbs: [get, list, watch]
+  - apiGroups: [argoproj.io]
+    resources: [applications]
+    verbs: [get, list, watch]
+---
+# Source: tenant/templates/rbac.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tenant-developers
+  namespace: data-science
+subjects:
+  - kind: Group
+    apiGroup: rbac.authorization.k8s.io
+    name: tenant:data-science:developers   # mapped from the team SSO role by EKS Access Entry
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tenant-developer
+---
+# Source: tenant/templates/rbac.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tenant-viewers
+  namespace: data-science
+subjects:
+  - kind: Group
+    apiGroup: rbac.authorization.k8s.io
+    name: tenant:data-science:viewers
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: view
+---
+# Source: tenant/templates/appproject.yaml
+# One ArgoCD AppProject per tenant: can deploy ONLY from its own repos, ONLY into its
+# own namespace, and can NEVER create cluster-scoped or isolation-critical objects.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: data-science
+  namespace: argocd
+  labels:
+    app.kubernetes.io/managed-by: argocd
+    platform.example.io/tenant: data-science
+    platform.example.io/cost-center: CC-2200
+    platform.example.io/tier: dedicated
+    platform.example.io/compliance: gdpr-sensitive
+spec:
+  description: Tenant data-science (CC-2200)
+  sourceRepos:
+    - "https://github.com/example-org/ds-deploy.git"
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: data-science
+  clusterResourceWhitelist: []
+  namespaceResourceBlacklist:
+    - { group: "", kind: ResourceQuota }
+    - { group: "", kind: LimitRange }
+    - { group: networking.k8s.io, kind: NetworkPolicy }
+    - { group: rbac.authorization.k8s.io, kind: Role }
+    - { group: rbac.authorization.k8s.io, kind: RoleBinding }
+    - { group: external-secrets.io, kind: SecretStore }
+  roles:
+    - name: developers
+      description: Team members can sync/rollback their own apps
+      policies:
+        - p, proj:data-science:developers, applications, get, data-science/*, allow
+        - p, proj:data-science:developers, applications, sync, data-science/*, allow
+        - p, proj:data-science:developers, applications, action/*, data-science/*, allow
+      groups:
+        - tenant:data-science:developers
+  orphanedResources:
+    warn: true
+---
+# Source: tenant/templates/nodepool.yaml
+# Dedicated capacity for noisy / regulated tenants. The taint can only be tolerated by
+# pods in this namespace (Kyverno policy restrict-dedicated-tolerations).
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: tenant-data-science
+  labels:
+    app.kubernetes.io/managed-by: argocd
+    platform.example.io/tenant: data-science
+    platform.example.io/cost-center: CC-2200
+    platform.example.io/tier: dedicated
+    platform.example.io/compliance: gdpr-sensitive
+spec:
+  template:
+    metadata:
+      labels:
+        platform.example.io/tenant: data-science
+        platform.example.io/pool: dedicated
+    spec:
+      nodeClassRef:
+        group: karpenter.k8s.aws
+        kind: EC2NodeClass
+        name: default
+      taints:
+        - key: platform.example.io/tenant
+          value: data-science
+          effect: NoSchedule
+      expireAfter: 720h
+      requirements:
+        - key: karpenter.k8s.aws/instance-category
+          operator: In
+          values: ["c","m","r"]
+        - key: karpenter.sh/capacity-type
+          operator: In
+          values: ["spot","on-demand"]
+        - key: kubernetes.io/arch
+          operator: In
+          values: [arm64, amd64]
+        - key: karpenter.k8s.aws/instance-generation
+          operator: Gt
+          values: ["5"]
+  limits:
+    cpu: "256"
+  disruption:
+    consolidationPolicy: WhenEmptyOrUnderutilized
+    consolidateAfter: 5m
+---
+# Source: tenant/templates/externalsecrets.yaml
+# Namespaced SecretStore: authenticates as THIS namespace's SA (IRSA), so the shared
+# ESO controller can only ever read tenants/<name>/* from Secrets Manager.
+apiVersion: external-secrets.io/v1
+kind: SecretStore
+metadata:
+  name: aws-secrets-manager
+  namespace: data-science
+  labels:
+    app.kubernetes.io/managed-by: argocd
+    platform.example.io/tenant: data-science
+    platform.example.io/cost-center: CC-2200
+    platform.example.io/tier: dedicated
+    platform.example.io/compliance: gdpr-sensitive
+spec:
+  provider:
+    aws:
+      service: SecretsManager
+      region: eu-central-1
+      auth:
+        jwt:
+          serviceAccountRef:
+            name: external-secrets

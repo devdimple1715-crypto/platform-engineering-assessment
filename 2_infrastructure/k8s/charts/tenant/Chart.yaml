@@ -1,0 +1,6 @@
+apiVersion: v2
+name: tenant
+description: Renders every in-cluster isolation object for one tenant from its onboarding file (2_infrastructure/tenants/<name>.yaml).
+type: application
+version: 1.0.0
+appVersion: "1.0.0"

@@ -1,0 +1,45 @@
+{{- if eq .Values.tier "dedicated" }}
+{{- $ns := .Values.name -}}
+# Dedicated capacity for noisy / regulated tenants. The taint can only be tolerated by
+# pods in this namespace (Kyverno policy restrict-dedicated-tolerations).
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: tenant-{{ $ns }}
+  labels:
+    {{- include "tenant.labels" . | nindent 4 }}
+spec:
+  template:
+    metadata:
+      labels:
+        platform.example.io/tenant: {{ $ns }}
+        platform.example.io/pool: dedicated
+    spec:
+      nodeClassRef:
+        group: karpenter.k8s.aws
+        kind: EC2NodeClass
+        name: default
+      taints:
+        - key: platform.example.io/tenant
+          value: {{ $ns }}
+          effect: NoSchedule
+      expireAfter: 720h
+      requirements:
+        - key: karpenter.k8s.aws/instance-category
+          operator: In
+          values: {{ toJson .Values.dedicatedPool.instanceCategories }}
+        - key: karpenter.sh/capacity-type
+          operator: In
+          values: {{ toJson .Values.dedicatedPool.capacityTypes }}
+        - key: kubernetes.io/arch
+          operator: In
+          values: [arm64, amd64]
+        - key: karpenter.k8s.aws/instance-generation
+          operator: Gt
+          values: ["5"]
+  limits:
+    cpu: {{ .Values.dedicatedPool.cpuLimit | quote }}
+  disruption:
+    consolidationPolicy: WhenEmptyOrUnderutilized
+    consolidateAfter: 5m
+{{- end }}

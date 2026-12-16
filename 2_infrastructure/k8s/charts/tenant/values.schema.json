@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "title": "Tenant onboarding file",
+  "type": "object",
+  "required": ["name", "costCenter", "owners", "quota"],
+  "properties": {
+    "name": { "type": "string", "pattern": "^[a-z][a-z0-9-]{1,30}$" },
+    "costCenter": { "type": "string", "pattern": "^CC-[0-9]{4}$" },
+    "tier": { "type": "string", "enum": ["standard", "dedicated"] },
+    "compliance": { "type": "string", "enum": ["none", "pci", "gdpr-sensitive"] },
+    "owners": {
+      "type": "object",
+      "required": ["ssoRoleArn"],
+      "properties": {
+        "ssoRoleArn": { "type": "string", "pattern": "^arn:aws:iam::[0-9]{12}:role/.+$" },
+        "slack": { "type": "string" },
+        "email": { "type": "string" }
+      }
+    },
+    "viewerRoles": { "type": "array", "items": { "type": "string" } },
+    "quota": {
+      "type": "object",
+      "required": ["requestsCpu", "requestsMemory", "limitsCpu", "limitsMemory", "pods"],
+      "properties": {
+        "requestsCpu": { "type": "string" },
+        "requestsMemory": { "type": "string" },
+        "limitsCpu": { "type": "string" },
+        "limitsMemory": { "type": "string" },
+        "pods": { "type": "string" },
+        "services": { "type": "string" },
+        "pvcs": { "type": "string" },
+        "storage": { "type": "string" }
+      }
+    },
+    "network": {
+      "type": "object",
+      "properties": {
+        "allowIngressFromNamespaces": { "type": "array", "items": { "type": "string" } },
+        "allowEgressCidrs": {
+          "type": "array",
+          "items": { "type": "string", "not": { "const": "0.0.0.0/0" } }
+        }
+      }
+    },
+    "database": { "type": "object", "properties": { "enabled": { "type": "boolean" } } },
+    "ecrRepositories": { "type": "array", "items": { "type": "string", "pattern": "^[a-z0-9-]+$" } }
+  }
+}
