@@ -1,0 +1,11 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: observability
+  labels:
+    # The node agent needs read-only hostPath mounts (/var/log/pods, /hostfs) -> cannot
+    # meet "restricted". Gateway/cluster pods still run restricted-compatible.
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted
+    tenant.id: platform

@@ -1,0 +1,88 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: observability
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# OTLP in from any namespace (tenants are allowed egress here by their own policy).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-otlp-ingress
+  namespace: observability
+spec:
+  podSelector:
+    matchExpressions:
+      - { key: app.kubernetes.io/name, operator: In, values: [otel-agent, otel-gateway] }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {}
+      ports:
+        - { protocol: TCP, port: 4317 }
+        - { protocol: TCP, port: 4318 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-argocd-webhook
+  namespace: observability
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: otel-gateway
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: argocd
+      ports:
+        - { protocol: TCP, port: 8080 }
+---
+# Collectors need: DNS, intra-namespace, kube-apiserver/kubelet (443/10250), scrape
+# targets, and New Relic OTLP (443 public). NR's IP ranges change, so 443 to 0.0.0.0/0
+# is allowed for collectors ONLY (excluding private ranges except the VPC).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-collector-egress
+  namespace: observability
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - podSelector: {}
+    - to:
+        - namespaceSelector: {}
+      ports:
+        - { protocol: TCP, port: 8080 }   # kube-state-metrics, karpenter
+        - { protocol: TCP, port: 8082 }   # argocd controller metrics
+        - { protocol: TCP, port: 8000 }   # kyverno metrics
+    - to:
+        - ipBlock:
+            cidr: 10.0.0.0/16             # VPC: API server ENIs, kubelets
+      ports:
+        - { protocol: TCP, port: 443 }
+        - { protocol: TCP, port: 10250 }
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10]
+      ports:
+        - { protocol: TCP, port: 443 }    # otlp.eu01.nr-data.net
+        - { protocol: TCP, port: 4317 }

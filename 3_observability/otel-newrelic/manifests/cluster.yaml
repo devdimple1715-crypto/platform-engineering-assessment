@@ -1,0 +1,60 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: otel-cluster
+  namespace: observability
+  labels:
+    app.kubernetes.io/name: otel-cluster
+  annotations:
+    checkov.io/skip1: CKV_K8S_38=SA token required for k8s_cluster / k8sobjects receivers
+spec:
+  replicas: 1                     # singleton: cluster-wide receivers would duplicate data
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: otel-cluster
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: otel-cluster
+    spec:
+      serviceAccountName: otel-cluster
+      priorityClassName: system-cluster-critical
+      nodeSelector:
+        platform.example.io/pool: core
+      tolerations:
+        - { key: CriticalAddonsOnly, operator: Exists }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: otelcol
+          image: otel/opentelemetry-collector-contrib:0.120.1
+          args: ["--config=/conf/config.yaml"]
+          env:
+            - name: MY_POD_IP
+              valueFrom: { fieldRef: { fieldPath: status.podIP } }
+            - name: CLUSTER_NAME
+              value: platform-prod
+            - name: DEPLOY_ENV
+              value: prod
+            - name: GOMEMLIMIT
+              value: 800MiB
+          resources:
+            requests: { cpu: 200m, memory: 512Mi }
+            limits: { memory: 1Gi }
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          livenessProbe:
+            httpGet: { path: /, port: 13133 }
+          readinessProbe:
+            httpGet: { path: /, port: 13133 }
+          volumeMounts:
+            - { name: config, mountPath: /conf, readOnly: true }
+      volumes:
+        - name: config
+          configMap: { name: otel-cluster-config }

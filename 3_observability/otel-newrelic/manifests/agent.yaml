@@ -1,0 +1,91 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: otel-agent
+  namespace: observability
+  labels:
+    app.kubernetes.io/name: otel-agent
+  annotations:
+    checkov.io/skip1: CKV_K8S_23=reads root-owned /var/log/pods via read-only hostPath; caps dropped, RO rootfs, no privilege escalation
+    checkov.io/skip2: CKV_K8S_40=see CKV_K8S_23
+    checkov.io/skip3: CKV_K8S_38=SA token required for kubelet + k8s API (k8sattributes, kubeletstats)
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: otel-agent
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 10%
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: otel-agent
+    spec:
+      serviceAccountName: otel-agent
+      priorityClassName: system-node-critical
+      securityContext:
+        seccompProfile: { type: RuntimeDefault }
+      tolerations:
+        - operator: Exists          # every node incl. tainted dedicated/core pools
+      containers:
+        - name: otelcol
+          image: otel/opentelemetry-collector-contrib:0.120.1
+          args: ["--config=/conf/config.yaml"]
+          env:
+            - name: MY_POD_IP
+              valueFrom: { fieldRef: { fieldPath: status.podIP } }
+            - name: K8S_NODE_NAME
+              valueFrom: { fieldRef: { fieldPath: spec.nodeName } }
+            - name: CLUSTER_NAME
+              value: platform-prod
+            - name: DEPLOY_ENV
+              value: prod
+            - name: GOMEMLIMIT
+              value: 400MiB
+          ports:
+            - { name: otlp-grpc, containerPort: 4317, protocol: TCP }
+            - { name: otlp-http, containerPort: 4318, protocol: TCP }
+            - { name: metrics, containerPort: 8888, protocol: TCP }
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { memory: 512Mi }
+          securityContext:
+            runAsUser: 0                 # needed to read root-owned /var/log/pods
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+            seccompProfile: { type: RuntimeDefault }
+          livenessProbe:
+            httpGet: { path: /, port: 13133 }
+          readinessProbe:
+            httpGet: { path: /, port: 13133 }
+          volumeMounts:
+            - { name: config, mountPath: /conf, readOnly: true }
+            - { name: varlogpods, mountPath: /var/log/pods, readOnly: true }
+            - { name: hostfs, mountPath: /hostfs, readOnly: true, mountPropagation: HostToContainer }
+            - { name: state, mountPath: /var/lib/otelcol/agent }
+      volumes:
+        - name: config
+          configMap: { name: otel-agent-config }
+        - name: varlogpods
+          hostPath: { path: /var/log/pods, type: Directory }
+        - name: hostfs
+          hostPath: { path: /, type: Directory }
+        - name: state
+          hostPath: { path: /var/lib/otelcol/agent, type: DirectoryOrCreate }
+---
+# Node-local OTLP endpoint for apps: OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-agent.observability:4317
+# internalTrafficPolicy Local => traffic never leaves the node (no cross-AZ cost).
+apiVersion: v1
+kind: Service
+metadata:
+  name: otel-agent
+  namespace: observability
+spec:
+  selector:
+    app.kubernetes.io/name: otel-agent
+  internalTrafficPolicy: Local
+  ports:
+    - { name: otlp-grpc, port: 4317, targetPort: 4317 }
+    - { name: otlp-http, port: 4318, targetPort: 4318 }

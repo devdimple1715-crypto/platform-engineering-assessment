@@ -1,0 +1,7 @@
+# export NEW_RELIC_API_KEY=NRAK-...           (User key - environment only)
+# export TF_VAR_platform_webhook_url=https://events.pagerduty.com/...   (sensitive)
+account_id     = 1234567
+pci_account_id = 7654321
+tenant_webhook_urls = {
+  # set via TF_VAR_tenant_webhook_urls='{"payments":"https://..."}' - not in files
+}

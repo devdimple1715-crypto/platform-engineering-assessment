@@ -1,0 +1,123 @@
+# OTel Collector CLUSTER receiver (Deployment, replicas: 1 - cluster-wide receivers
+# must be singletons to avoid duplicate data).
+#   - k8s_cluster: object state (deployments, pods phase, node conditions, quotas)
+#   - k8sobjects: Kubernetes events as logs
+#   - prometheus: kube-state-metrics, Karpenter, ArgoCD, Kyverno
+extensions:
+  health_check:
+    endpoint: ${env:MY_POD_IP}:13133
+
+receivers:
+  k8s_cluster:
+    auth_type: serviceAccount
+    collection_interval: 30s
+    node_conditions_to_report: [Ready, MemoryPressure, DiskPressure, PIDPressure]
+    allocatable_types_to_report: [cpu, memory, pods]
+    metrics:
+      k8s.resource_quota.hard_limit: { enabled: true }
+      k8s.resource_quota.used: { enabled: true }
+      k8s.container.restarts: { enabled: true }
+
+  k8sobjects:
+    auth_type: serviceAccount
+    objects:
+      - name: events
+        mode: watch
+        group: events.k8s.io
+
+  prometheus:
+    config:
+      global:
+        scrape_interval: 30s
+      scrape_configs:
+        - job_name: kube-state-metrics
+          static_configs:
+            - targets: [kube-state-metrics.observability.svc.cluster.local:8080]
+          metric_relabel_configs:
+            # keep only what dashboards/alerts use (cost control)
+            - source_labels: [__name__]
+              regex: kube_(resourcequota|pod_container_status_restarts_total|pod_status_phase|pod_container_resource_(requests|limits)|deployment_status_replicas_(available|unavailable)|horizontalpodautoscaler_status_.*|namespace_labels|node_status_condition|persistentvolumeclaim_resource_requests_storage_bytes)
+              action: keep
+        - job_name: karpenter
+          static_configs:
+            - targets: [karpenter.kube-system.svc.cluster.local:8080]
+          metric_relabel_configs:
+            - source_labels: [__name__]
+              regex: karpenter_(nodes_.*|nodeclaims_.*|pods_state|voluntary_disruption_.*|cloudprovider_errors_total|scheduler_scheduling_duration_seconds.*|nodepools_usage|nodepools_limit|interruption_.*)
+              action: keep
+        - job_name: argocd
+          static_configs:
+            - targets:
+                - argocd-application-controller-metrics.argocd.svc.cluster.local:8082
+          metric_relabel_configs:
+            - source_labels: [__name__]
+              regex: argocd_app_(info|sync_total|reconcile_.*|k8s_request_total)
+              action: keep
+        - job_name: kyverno
+          static_configs:
+            - targets: [kyverno-svc-metrics.kyverno.svc.cluster.local:8000]
+          metric_relabel_configs:
+            - source_labels: [__name__]
+              regex: kyverno_(policy_results_total|admission_requests_total|admission_review_duration_seconds.*)
+              action: keep
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_percentage: 80
+    spike_limit_percentage: 25
+
+  # Namespace == tenant by design, so tenant.id is derivable for namespaced objects.
+  # (Platform namespaces map to tenant.id = "platform".)
+  transform/tenant:
+    error_mode: ignore
+    metric_statements:
+      - context: datapoint
+        statements:
+          # kube-state-metrics / argocd / kyverno expose namespace as a metric label
+          - set(attributes["tenant.id"], attributes["namespace"]) where attributes["namespace"] != nil
+          - set(attributes["tenant.id"], attributes["dest_namespace"]) where attributes["dest_namespace"] != nil
+          - set(attributes["tenant.id"], attributes["resource_namespace"]) where attributes["resource_namespace"] != nil
+      - context: resource
+        statements:
+          - set(attributes["tenant.id"], attributes["k8s.namespace.name"]) where attributes["k8s.namespace.name"] != nil
+      - context: datapoint
+        statements:
+          - set(attributes["tenant.id"], "platform") where IsMatch(attributes["tenant.id"], "^(kube-.*|argocd|observability|kyverno|karpenter|ingress|external-secrets|velero|default)$")
+      - context: resource
+        statements:
+          - set(attributes["tenant.id"], "platform") where IsMatch(attributes["tenant.id"], "^(kube-.*|argocd|observability|kyverno|karpenter|ingress|external-secrets|velero|default)$")
+    log_statements:
+      - context: log
+        statements:
+          - set(attributes["tenant.id"], body["object"]["metadata"]["namespace"]) where body["object"]["metadata"]["namespace"] != nil
+
+  resource:
+    attributes:
+      - { key: k8s.cluster.name, value: "${env:CLUSTER_NAME}", action: upsert }
+      - { key: deployment.environment.name, value: "${env:DEPLOY_ENV}", action: upsert }
+
+  batch:
+    send_batch_size: 2048
+    timeout: 10s
+
+exporters:
+  otlp/gateway:
+    endpoint: otel-gateway.observability.svc.cluster.local:4317
+    tls:
+      insecure: true
+    compression: zstd
+    retry_on_failure:
+      enabled: true
+
+service:
+  extensions: [health_check]
+  pipelines:
+    metrics:
+      receivers: [k8s_cluster, prometheus]
+      processors: [memory_limiter, transform/tenant, resource, batch]
+      exporters: [otlp/gateway]
+    logs:
+      receivers: [k8sobjects]
+      processors: [memory_limiter, transform/tenant, resource, batch]
+      exporters: [otlp/gateway]

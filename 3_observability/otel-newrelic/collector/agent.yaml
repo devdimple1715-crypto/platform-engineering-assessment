@@ -1,0 +1,191 @@
+# OTel Collector AGENT (DaemonSet, one per node).
+#   - node/pod/container metrics (kubeletstats, hostmetrics)
+#   - container logs (filelog)
+#   - node-local OTLP endpoint for apps (Service with internalTrafficPolicy: Local)
+#   - enriches with k8s metadata + tenant.id (from namespace label) at the source
+#   - forwards to the gateway; traces are load-balanced by traceID so the gateway's
+#     tail sampling sees complete traces.
+extensions:
+  health_check:
+    endpoint: ${env:MY_POD_IP}:13133
+  file_storage:
+    directory: /var/lib/otelcol/agent   # hostPath: buffers + filelog checkpoints survive restarts
+    create_directory: true
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: ${env:MY_POD_IP}:4317
+      http:
+        endpoint: ${env:MY_POD_IP}:4318
+
+  kubeletstats:
+    collection_interval: 30s
+    auth_type: serviceAccount
+    endpoint: https://${env:K8S_NODE_NAME}:10250
+    insecure_skip_verify: true   # kubelet serving certs are self-signed on EKS AL2023
+    metric_groups: [node, pod, container, volume]
+    k8s_api_config:
+      auth_type: serviceAccount   # needed for *_request/limit_utilization
+    metrics:
+      k8s.container.cpu_limit_utilization: { enabled: true }
+      k8s.container.cpu_request_utilization: { enabled: true }
+      k8s.container.memory_limit_utilization: { enabled: true }
+      k8s.container.memory_request_utilization: { enabled: true }
+      k8s.pod.cpu_limit_utilization: { enabled: true }
+      k8s.pod.cpu_request_utilization: { enabled: true }
+      k8s.pod.memory_limit_utilization: { enabled: true }
+      k8s.pod.memory_request_utilization: { enabled: true }
+
+  hostmetrics:
+    collection_interval: 60s
+    root_path: /hostfs
+    scrapers:
+      cpu: {}
+      load: {}
+      memory: {}
+      network: {}
+      filesystem:
+        exclude_mount_points:
+          match_type: regexp
+          mount_points: ["/dev/.*", "/proc/.*", "/sys/.*", "/run/.*", "/var/lib/kubelet/.*"]
+
+  filelog:
+    include: [/var/log/pods/*/*/*.log]
+    exclude:
+      - /var/log/pods/observability_otel-*/*/*.log   # never ingest our own logs (feedback loop)
+    start_at: end
+    include_file_path: true
+    include_file_name: false
+    storage: file_storage
+    operators:
+      - type: container          # parses CRI-O/containerd format, sets k8s.* resource attrs
+        id: container-parser
+      - type: json_parser        # structured app logs -> attributes (best effort)
+        if: 'body matches "^\\{"'
+        parse_from: body
+        parse_to: attributes
+        on_error: send_quiet
+        severity:
+          parse_from: attributes.level
+          on_error: send_quiet
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_percentage: 80
+    spike_limit_percentage: 25
+
+  k8sattributes:
+    auth_type: serviceAccount
+    passthrough: false
+    filter:
+      node_from_env_var: K8S_NODE_NAME   # only watch pods on this node (API-server friendly)
+    pod_association:
+      - sources: [{ from: resource_attribute, name: k8s.pod.uid }]
+      - sources: [{ from: resource_attribute, name: k8s.pod.name }, { from: resource_attribute, name: k8s.namespace.name }]
+      - sources: [{ from: resource_attribute, name: k8s.pod.ip }]
+      - sources: [{ from: connection }]
+    extract:
+      metadata:
+        - k8s.namespace.name
+        - k8s.pod.name
+        - k8s.pod.uid
+        - k8s.deployment.name
+        - k8s.statefulset.name
+        - k8s.daemonset.name
+        - k8s.cronjob.name
+        - k8s.job.name
+        - k8s.node.name
+        - container.image.name
+        - container.image.tag
+      labels:
+        # TENANT IDENTITY: derived from the namespace label set by the platform (tenants
+        # cannot change it - Kyverno protect-tenant-namespace-labels).
+        - tag_name: tenant.id
+          key: tenant.id
+          from: namespace
+        - tag_name: tenant.cost_center
+          key: platform.example.io/cost-center
+          from: namespace
+        - tag_name: tenant.compliance
+          key: platform.example.io/compliance
+          from: namespace
+        - tag_name: service.name
+          key: app.kubernetes.io/name
+          from: pod
+        - tag_name: service.version
+          key: app.kubernetes.io/version
+          from: pod
+
+  resourcedetection:
+    detectors: [env, eks, ec2]
+    timeout: 5s
+    override: false
+    ec2:
+      resource_attributes:
+        host.name: { enabled: true }
+        host.type: { enabled: true }
+        cloud.availability_zone: { enabled: true }
+
+  resource:
+    attributes:
+      - { key: k8s.cluster.name, value: "${env:CLUSTER_NAME}", action: upsert }
+      - { key: deployment.environment.name, value: "${env:DEPLOY_ENV}", action: upsert }
+
+  batch:
+    send_batch_size: 2048
+    send_batch_max_size: 4096
+    timeout: 5s
+
+exporters:
+  otlp/gateway:
+    endpoint: otel-gateway.observability.svc.cluster.local:4317
+    tls:
+      insecure: true   # in-cluster hop, protected by NetworkPolicy; enable mTLS via cert-manager if required
+    compression: zstd
+    sending_queue:
+      enabled: true
+      storage: file_storage
+      queue_size: 5000
+    retry_on_failure:
+      enabled: true
+      max_elapsed_time: 10m
+
+  loadbalancing/traces:
+    routing_key: traceID
+    protocol:
+      otlp:
+        tls:
+          insecure: true
+        compression: zstd
+    resolver:
+      dns:
+        hostname: otel-gateway-headless.observability.svc.cluster.local
+        port: "4317"
+
+service:
+  extensions: [health_check, file_storage]
+  telemetry:
+    metrics:
+      level: normal
+      readers:
+        - pull:
+            exporter:
+              prometheus:
+                host: ${env:MY_POD_IP}
+                port: 8888
+  pipelines:
+    metrics:
+      receivers: [otlp, kubeletstats, hostmetrics]
+      processors: [memory_limiter, k8sattributes, resourcedetection, resource, batch]
+      exporters: [otlp/gateway]
+    logs:
+      receivers: [otlp, filelog]
+      processors: [memory_limiter, k8sattributes, resourcedetection, resource, batch]
+      exporters: [otlp/gateway]
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, k8sattributes, resourcedetection, resource, batch]
+      exporters: [loadbalancing/traces]

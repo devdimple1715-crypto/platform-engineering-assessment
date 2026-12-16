@@ -1,0 +1,25 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: observability
+resources:
+  - namespace.yaml
+  - rbac.yaml
+  - newrelic-secret.yaml
+  - agent.yaml
+  - cluster.yaml
+  - gateway.yaml
+  - networkpolicies.yaml
+# Collector configs live in ../collector/*.yaml (validated by `make otel-validate`);
+# a content hash suffix rolls the pods whenever a config changes.
+configMapGenerator:
+  - name: otel-agent-config
+    files: [config.yaml=../collector/agent.yaml]
+  - name: otel-cluster-config
+    files: [config.yaml=../collector/cluster.yaml]
+  - name: otel-gateway-config
+    files: [config.yaml=../collector/gateway.yaml]
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: otel-newrelic
+      platform.example.io/tenant: platform
+    includeSelectors: false

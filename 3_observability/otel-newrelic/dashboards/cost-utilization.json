@@ -1,0 +1,260 @@
+{
+  "name": "Platform - Cost & Utilisation",
+  "description": "Per-tenant showback on REQUESTED resources (blended estimate 0.045 USD/vCPU-h, 0.006 USD/GiB-h) and efficiency.",
+  "permissions": "PUBLIC_READ_ONLY",
+  "pages": [
+    {
+      "name": "Showback",
+      "description": null,
+      "widgets": [
+        {
+          "title": "Requested vCPU by tenant",
+          "layout": {
+            "column": 1,
+            "row": 1,
+            "width": 6,
+            "height": 3
+          },
+          "linkedEntityGuids": null,
+          "visualization": {
+            "id": "viz.bar"
+          },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountIds": [
+                  1234567
+                ],
+                "query": "FROM (FROM Metric SELECT latest(kube_pod_container_resource_requests) AS v WHERE resource = 'cpu' FACET tenant.id, pod, container LIMIT MAX) SELECT sum(v) FACET tenant.id"
+              }
+            ],
+            "platformOptions": {
+              "ignoreTimeRange": false
+            }
+          }
+        },
+        {
+          "title": "Est. monthly compute USD by tenant",
+          "layout": {
+            "column": 7,
+            "row": 1,
+            "width": 6,
+            "height": 3
+          },
+          "linkedEntityGuids": null,
+          "visualization": {
+            "id": "viz.table"
+          },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountIds": [
+                  1234567
+                ],
+                "query": "FROM (FROM Metric SELECT latest(kube_pod_container_resource_requests) AS v WHERE resource = 'cpu' FACET tenant.id, pod, container LIMIT MAX) SELECT sum(v) * 0.045 * 730 AS 'USD/month (est.)' FACET tenant.id"
+              }
+            ],
+            "platformOptions": {
+              "ignoreTimeRange": false
+            }
+          }
+        },
+        {
+          "title": "Requested vs used CPU, all tenants (gap = idle reservation)",
+          "layout": {
+            "column": 1,
+            "row": 4,
+            "width": 6,
+            "height": 3
+          },
+          "linkedEntityGuids": null,
+          "visualization": {
+            "id": "viz.line"
+          },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountIds": [
+                  1234567
+                ],
+                "query": "FROM Metric SELECT sum(kube_pod_container_resource_requests) AS 'requested' WHERE resource = 'cpu' AND tenant.id NOT IN ('platform', 'unattributed') TIMESERIES"
+              },
+              {
+                "accountIds": [
+                  1234567
+                ],
+                "query": "FROM Metric SELECT sum(k8s.pod.cpu.usage) AS 'used' WHERE tenant.id NOT IN ('platform', 'unattributed') TIMESERIES"
+              }
+            ],
+            "platformOptions": {
+              "ignoreTimeRange": false
+            }
+          }
+        },
+        {
+          "title": "Request efficiency % (usage / requests)",
+          "layout": {
+            "column": 7,
+            "row": 4,
+            "width": 6,
+            "height": 3
+          },
+          "linkedEntityGuids": null,
+          "visualization": {
+            "id": "viz.table"
+          },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountIds": [
+                  1234567
+                ],
+                "query": "FROM Metric SELECT average(k8s.pod.cpu_request_utilization) * 100 AS 'cpu', average(k8s.pod.memory_request_utilization) * 100 AS 'mem' FACET tenant.id"
+              }
+            ],
+            "platformOptions": {
+              "ignoreTimeRange": false
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Infrastructure",
+      "description": null,
+      "widgets": [
+        {
+          "title": "Spot vs on-demand nodes",
+          "layout": {
+            "column": 1,
+            "row": 1,
+            "width": 6,
+            "height": 3
+          },
+          "linkedEntityGuids": null,
+          "visualization": {
+            "id": "viz.area"
+          },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountIds": [
+                  1234567
+                ],
+                "query": "FROM Metric SELECT uniqueCount(node_name) WHERE metricName = 'karpenter_nodes_allocatable' FACET capacity_type TIMESERIES"
+              }
+            ],
+            "platformOptions": {
+              "ignoreTimeRange": false
+            }
+          }
+        },
+        {
+          "title": "Node CPU utilisation % (by pool)",
+          "layout": {
+            "column": 7,
+            "row": 1,
+            "width": 6,
+            "height": 3
+          },
+          "linkedEntityGuids": null,
+          "visualization": {
+            "id": "viz.line"
+          },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountIds": [
+                  1234567
+                ],
+                "query": "FROM Metric SELECT average(k8s.node.cpu.usage) / average(k8s.node.allocatable_cpu) * 100 FACET k8s.node.name LIMIT 20 TIMESERIES"
+              }
+            ],
+            "platformOptions": {
+              "ignoreTimeRange": false
+            }
+          }
+        },
+        {
+          "title": "Karpenter consolidation (nodes disrupted)",
+          "layout": {
+            "column": 1,
+            "row": 4,
+            "width": 6,
+            "height": 3
+          },
+          "linkedEntityGuids": null,
+          "visualization": {
+            "id": "viz.stacked-bar"
+          },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountIds": [
+                  1234567
+                ],
+                "query": "FROM Metric SELECT sum(karpenter_voluntary_disruption_decisions) FACET decision, reason TIMESERIES"
+              }
+            ],
+            "platformOptions": {
+              "ignoreTimeRange": false
+            }
+          }
+        },
+        {
+          "title": "NodePool usage vs limit (CPU)",
+          "layout": {
+            "column": 7,
+            "row": 4,
+            "width": 6,
+            "height": 3
+          },
+          "linkedEntityGuids": null,
+          "visualization": {
+            "id": "viz.table"
+          },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountIds": [
+                  1234567
+                ],
+                "query": "FROM Metric SELECT latest(karpenter_nodepools_usage) AS 'usage', latest(karpenter_nodepools_limit) AS 'limit' WHERE resource_type = 'cpu' FACET nodepool"
+              }
+            ],
+            "platformOptions": {
+              "ignoreTimeRange": false
+            }
+          }
+        },
+        {
+          "title": "Observability ingest GB by tenant (30d)",
+          "layout": {
+            "column": 1,
+            "row": 7,
+            "width": 12,
+            "height": 3
+          },
+          "linkedEntityGuids": null,
+          "visualization": {
+            "id": "viz.bar"
+          },
+          "rawConfiguration": {
+            "nrqlQueries": [
+              {
+                "accountIds": [
+                  1234567
+                ],
+                "query": "FROM Span, Log, Metric SELECT bytecountestimate() / 1e9 AS 'GB' FACET tenant.id SINCE 30 days ago"
+              }
+            ],
+            "platformOptions": {
+              "ignoreTimeRange": false
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "variables": []
+}

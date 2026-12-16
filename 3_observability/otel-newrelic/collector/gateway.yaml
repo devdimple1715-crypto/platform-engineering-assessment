@@ -1,0 +1,247 @@
+# OTel Collector GATEWAY (Deployment + HPA, 3+ replicas across AZs).
+# Central policy point before data leaves the cluster:
+#   - guarantees tenant.id on every signal (fallback from namespace)
+#   - scrubs sensitive attributes, drops noise (cost control)
+#   - tail-samples traces (keep errors + slow + 10% baseline)
+#   - turns ArgoCD deploy webhooks into DORA metrics (count connector)
+#   - routes regulated tenants to their own New Relic account (routing connector)
+#   - exports OTLP/gRPC to New Relic EU: api-key from a k8s Secret (env), never inline
+extensions:
+  health_check:
+    endpoint: ${env:MY_POD_IP}:13133
+  file_storage:
+    directory: /var/lib/otelcol/gateway   # PVC-backed persistent queue (survives NR outages)
+    create_directory: true
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: ${env:MY_POD_IP}:4317
+        max_recv_msg_size_mib: 16
+      http:
+        endpoint: ${env:MY_POD_IP}:4318
+
+  # ArgoCD notifications (on-deployed / on-sync-failed) -> log records.
+  webhookevent/argocd:
+    endpoint: ${env:MY_POD_IP}:8080
+    path: /argocd
+    health_path: /argocd/health
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_percentage: 80
+    spike_limit_percentage: 25
+
+  # Apps may export straight to the gateway; enrich those too (cluster-wide watch).
+  k8sattributes:
+    auth_type: serviceAccount
+    passthrough: false
+    pod_association:
+      - sources: [{ from: resource_attribute, name: k8s.pod.uid }]
+      - sources: [{ from: resource_attribute, name: k8s.pod.ip }]
+      - sources: [{ from: connection }]
+    extract:
+      metadata: [k8s.namespace.name, k8s.pod.name, k8s.deployment.name, k8s.node.name]
+      labels:
+        - { tag_name: tenant.id, key: tenant.id, from: namespace }
+        - { tag_name: tenant.cost_center, key: platform.example.io/cost-center, from: namespace }
+        - { tag_name: tenant.compliance, key: platform.example.io/compliance, from: namespace }
+
+  # Hard guarantee: no signal leaves without tenant.id (unknown => "unattributed", alerted on).
+  transform/tenant_guarantee:
+    error_mode: ignore
+    trace_statements:
+      - context: resource
+        statements:
+          - set(attributes["tenant.id"], attributes["k8s.namespace.name"]) where attributes["tenant.id"] == nil and attributes["k8s.namespace.name"] != nil
+          - set(attributes["tenant.id"], "unattributed") where attributes["tenant.id"] == nil
+    metric_statements:
+      - context: resource
+        statements:
+          - set(attributes["tenant.id"], attributes["k8s.namespace.name"]) where attributes["tenant.id"] == nil and attributes["k8s.namespace.name"] != nil
+          - set(attributes["tenant.id"], "unattributed") where attributes["tenant.id"] == nil
+    log_statements:
+      - context: resource
+        statements:
+          - set(attributes["tenant.id"], attributes["k8s.namespace.name"]) where attributes["tenant.id"] == nil and attributes["k8s.namespace.name"] != nil
+          - set(attributes["tenant.id"], "unattributed") where attributes["tenant.id"] == nil
+
+  # ArgoCD webhook JSON -> structured attributes (tenant.id, app, phase, revision, timings).
+  transform/argocd:
+    error_mode: ignore
+    log_statements:
+      - context: log
+        statements:
+          - merge_maps(attributes, ParseJSON(body), "upsert") where IsMatch(body, "^\\{")
+          - set(attributes["tenant.id"], attributes["tenant"])
+          - set(attributes["event.domain"], "cicd")
+          - set(attributes["event.name"], "argocd.deployment")
+          - set(attributes["deployment.status"], "success") where attributes["phase"] == "Succeeded"
+          - set(attributes["deployment.status"], "failure") where attributes["phase"] != "Succeeded"
+
+  # PII / secret scrubbing (GDPR): never ship credentials or raw query params.
+  attributes/scrub:
+    actions:
+      - { key: http.request.header.authorization, action: delete }
+      - { key: http.request.header.cookie, action: delete }
+      - { key: db.query.text, action: hash }
+      - { key: url.query, action: delete }
+      - { key: enduser.id, action: hash }
+      - { key: user.email, action: hash }
+
+  # Cost control: drop low-value data at the edge.
+  filter/noise:
+    error_mode: ignore
+    traces:
+      span:
+        - 'attributes["http.route"] == "/healthz" or attributes["http.route"] == "/readyz" or attributes["http.route"] == "/metrics"'
+    logs:
+      log_record:
+        - 'severity_number < SEVERITY_NUMBER_INFO and severity_number != SEVERITY_NUMBER_UNSPECIFIED'
+    metrics:
+      metric:
+        - 'IsMatch(name, "^k8s\\.volume\\..*") and resource.attributes["tenant.id"] == "platform"'
+
+  tail_sampling:
+    decision_wait: 10s
+    num_traces: 100000
+    expected_new_traces_per_sec: 2000
+    policies:
+      - name: keep-errors
+        type: status_code
+        status_code: { status_codes: [ERROR] }
+      - name: keep-slow
+        type: latency
+        latency: { threshold_ms: 1000 }
+      - name: keep-pci-all          # regulated tenants: 100% for audit
+        type: string_attribute
+        string_attribute: { key: tenant.compliance, values: [pci] }
+      - name: baseline
+        type: probabilistic
+        probabilistic: { sampling_percentage: 10 }
+
+  batch:
+    send_batch_size: 4096
+    send_batch_max_size: 8192
+    timeout: 5s
+
+connectors:
+  # DORA: deployment frequency + change failure rate per tenant from ArgoCD events.
+  count/dora:
+    logs:
+      cicd.deployments:
+        description: ArgoCD deployments by tenant and status
+        conditions:
+          - 'attributes["event.name"] == "argocd.deployment"'
+        attributes:
+          - key: tenant.id
+          - key: deployment.status
+          - key: app
+
+  # Per-tenant routing: PCI tenants go to a dedicated New Relic account (separate data
+  # residency/retention/access); everyone else to the shared platform account.
+  routing/traces:
+    default_pipelines: [traces/shared]
+    error_mode: ignore
+    table:
+      - statement: route() where attributes["tenant.compliance"] == "pci"
+        pipelines: [traces/pci]
+  routing/metrics:
+    default_pipelines: [metrics/shared]
+    error_mode: ignore
+    table:
+      - statement: route() where attributes["tenant.compliance"] == "pci"
+        pipelines: [metrics/pci]
+  routing/logs:
+    default_pipelines: [logs/shared]
+    error_mode: ignore
+    table:
+      - statement: route() where attributes["tenant.compliance"] == "pci"
+        pipelines: [logs/pci]
+
+exporters:
+  otlp/newrelic:
+    endpoint: https://otlp.eu01.nr-data.net:4317
+    headers:
+      api-key: ${env:NEW_RELIC_LICENSE_KEY}       # from Secret newrelic-license (ExternalSecret)
+    compression: gzip
+    timeout: 30s
+    sending_queue:
+      enabled: true
+      storage: file_storage
+      num_consumers: 10
+      queue_size: 10000
+    retry_on_failure:
+      enabled: true
+      initial_interval: 5s
+      max_interval: 60s
+      max_elapsed_time: 30m
+
+  otlp/newrelic-pci:
+    endpoint: https://otlp.eu01.nr-data.net:4317
+    headers:
+      api-key: ${env:NEW_RELIC_LICENSE_KEY_PCI}   # separate NR sub-account ingest key
+    compression: gzip
+    sending_queue:
+      enabled: true
+      storage: file_storage
+    retry_on_failure:
+      enabled: true
+
+service:
+  extensions: [health_check, file_storage]
+  telemetry:
+    metrics:
+      level: detailed
+      readers:
+        - pull:
+            exporter:
+              prometheus:
+                host: ${env:MY_POD_IP}
+                port: 8888
+  pipelines:
+    # ---- ingest + common processing ----
+    traces/in:
+      receivers: [otlp]
+      processors: [memory_limiter, k8sattributes, transform/tenant_guarantee, attributes/scrub, filter/noise, tail_sampling]
+      exporters: [routing/traces]
+    metrics/in:
+      receivers: [otlp, count/dora]
+      processors: [memory_limiter, k8sattributes, transform/tenant_guarantee, filter/noise]
+      exporters: [routing/metrics]
+    logs/in:
+      receivers: [otlp]
+      processors: [memory_limiter, k8sattributes, transform/tenant_guarantee, attributes/scrub, filter/noise]
+      exporters: [routing/logs]
+    logs/argocd:
+      receivers: [webhookevent/argocd]
+      processors: [memory_limiter, transform/argocd, transform/tenant_guarantee]
+      exporters: [count/dora, routing/logs]
+
+    # ---- per-destination export ----
+    traces/shared:
+      receivers: [routing/traces]
+      processors: [batch]
+      exporters: [otlp/newrelic]
+    traces/pci:
+      receivers: [routing/traces]
+      processors: [batch]
+      exporters: [otlp/newrelic-pci]
+    metrics/shared:
+      receivers: [routing/metrics]
+      processors: [batch]
+      exporters: [otlp/newrelic]
+    metrics/pci:
+      receivers: [routing/metrics]
+      processors: [batch]
+      exporters: [otlp/newrelic-pci]
+    logs/shared:
+      receivers: [routing/logs]
+      processors: [batch]
+      exporters: [otlp/newrelic]
+    logs/pci:
+      receivers: [routing/logs]
+      processors: [batch]
+      exporters: [otlp/newrelic-pci]
