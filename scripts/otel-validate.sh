@@ -41,7 +41,8 @@ PY
   if [[ $USE_LOCAL == 1 ]]; then
     otelcol-contrib validate --config="$out"
   else
-    docker run --rm -v "$TMP:$TMP" -e MY_POD_IP -e K8S_NODE_NAME -e CLUSTER_NAME -e DEPLOY_ENV \
+    # run as the calling user so the container can read the private mktemp dir
+    docker run --rm --user "$(id -u):$(id -g)" -v "$TMP:$TMP" -e MY_POD_IP -e K8S_NODE_NAME -e CLUSTER_NAME -e DEPLOY_ENV \
       -e NEW_RELIC_LICENSE_KEY -e NEW_RELIC_LICENSE_KEY_PCI -e KUBERNETES_SERVICE_HOST -e KUBERNETES_SERVICE_PORT \
       "$IMAGE" validate --config="$out"
   fi
