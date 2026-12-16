@@ -1,0 +1,71 @@
+# argo-cd Helm chart values (installed once by Terraform/bootstrap, then self-managed).
+global:
+  domain: argocd.platform.example.com
+configs:
+  params:
+    server.insecure: false
+    # Sharding: spread 50+ tenants' Applications across controller replicas.
+    controller.sharding.algorithm: consistent-hashing
+    controller.status.processors: "50"
+    controller.operation.processors: "25"
+    applicationsetcontroller.policy: create-update   # never let a generator bug delete apps
+  cm:
+    admin.enabled: "false"
+    exec.enabled: "false"
+    # otel-newrelic kustomization reads collector configs from ../collector
+    kustomize.buildOptions: --load-restrictor LoadRestrictionsNone
+    # SSO via IAM Identity Center (SAML/OIDC through Dex); groups match tenant:<name>:developers
+    dex.config: |
+      connectors:
+        - type: saml
+          id: aws-sso
+          name: AWS IAM Identity Center
+          config:
+            ssoURL: https://portal.sso.eu-central-1.amazonaws.com/saml/assertion/REPLACE
+            caData: REPLACE_BASE64_CA
+            redirectURI: https://argocd.platform.example.com/api/dex/callback
+            groupsAttr: groups
+  rbac:
+    policy.default: role:readonly
+    policy.csv: |
+      g, platform-admins, role:admin
+controller:
+  replicas: 3          # = shards; raise to ~1 shard per 15-20 tenants
+  resources:
+    requests: { cpu: "1", memory: 2Gi }
+    limits: { memory: 4Gi }
+  metrics: { enabled: true }
+repoServer:
+  autoscaling: { enabled: true, minReplicas: 2, maxReplicas: 6 }
+  metrics: { enabled: true }
+server:
+  autoscaling: { enabled: true, minReplicas: 2, maxReplicas: 4 }
+  metrics: { enabled: true }
+applicationSet:
+  replicas: 2
+  metrics: { enabled: true }
+notifications:
+  enabled: true
+  notifiers:
+    service.webhook.otel-dora: |
+      url: http://otel-gateway.observability.svc:8080/argocd
+      headers:
+        - name: Content-Type
+          value: application/json
+  templates:
+    template.dora-event: |
+      webhook:
+        otel-dora:
+          method: POST
+          body: |
+            {"tenant":"{{.app.metadata.labels.platform\.example\.io/tenant}}","app":"{{.app.metadata.name}}",
+             "revision":"{{.app.status.sync.revision}}","phase":"{{.app.status.operationState.phase}}",
+             "startedAt":"{{.app.status.operationState.startedAt}}","finishedAt":"{{.app.status.operationState.finishedAt}}"}
+  triggers:
+    trigger.on-deployed: |
+      - when: app.status.operationState.phase in ['Succeeded'] and app.status.health.status == 'Healthy'
+        oncePer: app.status.sync.revision
+        send: [dora-event]
+    trigger.on-sync-failed: |
+      - when: app.status.operationState.phase in ['Error', 'Failed']
+        send: [dora-event]

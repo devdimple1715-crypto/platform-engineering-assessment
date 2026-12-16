@@ -1,0 +1,32 @@
+# Velero backup schedules (Velero installed by ArgoCD; IAM via Pod Identity "velero" role,
+# bucket <org>-platform-prod-velero, CRR-replicated to eu-west-1).
+apiVersion: velero.io/v1
+kind: Schedule
+metadata:
+  name: daily-all-tenants
+  namespace: velero
+spec:
+  schedule: "0 2 * * *"
+  useOwnerReferencesInBackup: false
+  template:
+    includedNamespaces: ["*"]
+    excludedNamespaces: [kube-system, velero]
+    snapshotVolumes: true
+    ttl: 720h0m0s           # 30 days
+    storageLocation: default
+---
+# Namespaces opting into a tighter RPO label themselves backup=hourly (via tenant YAML).
+apiVersion: velero.io/v1
+kind: Schedule
+metadata:
+  name: hourly-labelled
+  namespace: velero
+spec:
+  schedule: "15 * * * *"
+  template:
+    labelSelector:
+      matchLabels:
+        backup: hourly
+    snapshotVolumes: true
+    ttl: 48h0m0s
+    storageLocation: default

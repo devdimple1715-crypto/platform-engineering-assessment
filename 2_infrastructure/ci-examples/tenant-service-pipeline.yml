@@ -1,0 +1,109 @@
+# Reference CI pipeline a tenant copies into its service repo (.github/workflows/ci.yml).
+# GitHub OIDC -> per-tenant IAM role (no static AWS keys), build -> test -> scan ->
+# push (immutable tag) -> sign (cosign + KMS) -> bump image tag in GitOps repo ->
+# ArgoCD syncs. Every run emits pipeline metrics over OTLP for DORA dashboards.
+name: ci
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+  id-token: write          # OIDC token for AWS
+  security-events: write
+
+env:
+  AWS_REGION: eu-central-1
+  TENANT: payments
+  SERVICE: payments-api
+  ECR_REGISTRY: 111122223333.dkr.ecr.eu-central-1.amazonaws.com
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    outputs:
+      image: ${{ steps.meta.outputs.image }}
+    steps:
+      - name: Record queue time
+        id: t0
+        run: echo "started=$(date +%s)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+
+      - name: Image coordinates
+        id: meta
+        run: |
+          TAG="${GITHUB_SHA::12}"
+          [[ "${GITHUB_EVENT_NAME}" == "pull_request" ]] && TAG="pr-${{ github.event.number }}-${GITHUB_SHA::7}"
+          echo "image=${ECR_REGISTRY}/${TENANT}/${SERVICE}:${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Unit tests
+        run: make test
+
+      - name: Configure AWS credentials (OIDC)
+        if: github.event_name != 'pull_request'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::111122223333:role/platform-prod-ci-payments
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to ECR
+        if: github.event_name != 'pull_request'
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build
+        run: docker build --label "org.opencontainers.image.revision=${GITHUB_SHA}" -t "${{ steps.meta.outputs.image }}" .
+
+      - name: Scan (fail on HIGH/CRITICAL)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ${{ steps.meta.outputs.image }}
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          ignore-unfixed: true
+
+      - name: Push
+        if: github.event_name != 'pull_request'
+        run: docker push "${{ steps.meta.outputs.image }}"
+
+      - name: Sign (cosign, KMS key)
+        if: github.event_name != 'pull_request'
+        uses: sigstore/cosign-installer@v3
+      - if: github.event_name != 'pull_request'
+        run: cosign sign --yes --key awskms:///alias/platform-prod/cosign "${{ steps.meta.outputs.image }}"
+
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment: production
+    steps:
+      - name: Bump image tag in GitOps repo (ArgoCD picks it up)
+        env:
+          GH_TOKEN: ${{ secrets.DEPLOY_REPO_TOKEN }}
+        run: |
+          git clone "https://x-access-token:${GH_TOKEN}@github.com/example-org/payments-deploy.git" deploy
+          cd deploy/overlays/prod
+          kustomize edit set image "${SERVICE}=${{ needs.build.outputs.image }}"
+          git -c user.name=ci -c user.email=ci@example.com commit -am "deploy ${SERVICE} ${GITHUB_SHA::12}"
+          git push
+
+  telemetry:
+    needs: [build, deploy]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Emit pipeline metrics (OTLP -> New Relic)
+        env:
+          OTLP_ENDPOINT: https://otlp.eu01.nr-data.net:4318
+          NEW_RELIC_LICENSE_KEY: ${{ secrets.NEW_RELIC_LICENSE_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ./3_observability/otel-newrelic/pipeline-metrics/emit-pipeline-metrics.sh \
+            --tenant "${TENANT}" --service "${SERVICE}" \
+            --run-id "${GITHUB_RUN_ID}" --repo "${GITHUB_REPOSITORY}" \
+            --result "${{ needs.build.result == 'success' && (needs.deploy.result == 'success' || needs.deploy.result == 'skipped') && 'success' || 'failure' }}"

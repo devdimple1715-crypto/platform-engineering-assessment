@@ -1,0 +1,12 @@
+# Platform-injected values for the tenant chart (prod). Generated from Terraform outputs
+# by `terraform output -json | scripts/...` in the bootstrap step; committed for review.
+platform:
+  name: platform-prod
+  clusterName: platform-prod
+  awsAccountId: "111122223333"
+  region: eu-central-1
+  vpcCidr: 10.0.0.0/16
+  rdsCidrs: [10.0.4.0/24, 10.0.5.0/24, 10.0.6.0/24]
+  ingressNamespace: ingress
+  observabilityNamespace: observability
+  argocdNamespace: argocd

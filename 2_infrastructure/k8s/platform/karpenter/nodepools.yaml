@@ -1,0 +1,95 @@
+# Shared tenant capacity. Spot-first with on-demand fallback; Graviton preferred.
+# ${...} placeholders are substituted by the ArgoCD platform app (Helm/Kustomize vars)
+# from Terraform outputs (karpenter_node_role_name, cluster_name).
+apiVersion: karpenter.k8s.aws/v1
+kind: EC2NodeClass
+metadata:
+  name: default
+spec:
+  role: platform-prod-karpenter-node
+  amiSelectorTerms:
+    - alias: al2023@latest      # pin to al2023@vYYYYMMDD in prod for controlled rollouts
+  subnetSelectorTerms:
+    - tags:
+        karpenter.sh/discovery: platform-prod
+  securityGroupSelectorTerms:
+    - tags:
+        karpenter.sh/discovery: platform-prod
+  metadataOptions:
+    httpEndpoint: enabled
+    httpTokens: required
+    httpPutResponseHopLimit: 1   # pods cannot reach node IMDS credentials
+  blockDeviceMappings:
+    - deviceName: /dev/xvda
+      ebs:
+        volumeSize: 80Gi
+        volumeType: gp3
+        encrypted: true
+        deleteOnTermination: true
+  tags:
+    managed-by: karpenter
+    platform: platform-prod
+---
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: shared-spot
+spec:
+  weight: 100   # preferred
+  template:
+    metadata:
+      labels:
+        platform.example.io/pool: shared
+    spec:
+      nodeClassRef:
+        group: karpenter.k8s.aws
+        kind: EC2NodeClass
+        name: default
+      expireAfter: 336h   # 14d forced rotation = fresh AMIs/patches
+      requirements:
+        - { key: karpenter.sh/capacity-type, operator: In, values: [spot] }
+        - { key: kubernetes.io/arch, operator: In, values: [arm64, amd64] }
+        - { key: karpenter.k8s.aws/instance-category, operator: In, values: [c, m, r] }
+        - { key: karpenter.k8s.aws/instance-generation, operator: Gt, values: ["5"] }
+        - { key: karpenter.k8s.aws/instance-size, operator: NotIn, values: [nano, micro, small, metal] }
+  limits:
+    cpu: "1000"
+    memory: 4000Gi
+  disruption:
+    consolidationPolicy: WhenEmptyOrUnderutilized
+    consolidateAfter: 2m
+    budgets:
+      - nodes: "10%"
+      - nodes: "0"            # no voluntary disruption during business-hours peak
+        schedule: "0 9 * * mon-fri"
+        duration: 8h
+        reasons: [Underutilized]
+---
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: shared-on-demand
+spec:
+  weight: 10    # fallback when spot is unavailable, and for pods requiring on-demand
+  template:
+    metadata:
+      labels:
+        platform.example.io/pool: shared
+    spec:
+      nodeClassRef:
+        group: karpenter.k8s.aws
+        kind: EC2NodeClass
+        name: default
+      expireAfter: 336h
+      requirements:
+        - { key: karpenter.sh/capacity-type, operator: In, values: [on-demand] }
+        - { key: kubernetes.io/arch, operator: In, values: [arm64, amd64] }
+        - { key: karpenter.k8s.aws/instance-category, operator: In, values: [c, m, r] }
+        - { key: karpenter.k8s.aws/instance-generation, operator: Gt, values: ["5"] }
+  limits:
+    cpu: "500"
+  disruption:
+    consolidationPolicy: WhenEmptyOrUnderutilized
+    consolidateAfter: 5m
+    budgets:
+      - nodes: "10%"

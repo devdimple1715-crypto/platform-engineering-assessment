@@ -1,0 +1,114 @@
+# App-of-Apps root: Terraform bootstraps ArgoCD + this single Application;
+# everything else (platform add-ons, tenants, tenant workloads) is reconciled from Git.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: root
+  namespace: argocd
+  finalizers: [resources-finalizer.argocd.argoproj.io]
+spec:
+  project: platform
+  source:
+    repoURL: https://github.com/example-org/platform.git
+    targetRevision: main
+    path: 2_infrastructure/k8s/platform
+    directory:
+      recurse: true
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: platform
+  namespace: argocd
+spec:
+  description: Platform team - cluster-scoped add-ons and tenant scaffolding
+  sourceRepos: [https://github.com/example-org/platform.git]
+  destinations:
+    - { server: https://kubernetes.default.svc, namespace: "*" }
+  clusterResourceWhitelist:
+    - { group: "*", kind: "*" }
+---
+# Tenant scaffolding: one Application per tenants/*.yaml file -> renders the tenant chart.
+# Adding a team = merging one YAML file. Removing the file prunes the tenant.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: tenants
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - git:
+        repoURL: https://github.com/example-org/platform.git
+        revision: main
+        files:
+          - path: 2_infrastructure/tenants/*.yaml
+  template:
+    metadata:
+      name: "tenant-{{ .name }}"
+      labels:
+        platform.example.io/tenant: "{{ .name }}"
+    spec:
+      project: platform
+      sources:
+        - repoURL: https://github.com/example-org/platform.git
+          targetRevision: main
+          path: 2_infrastructure/k8s/charts/tenant
+          helm:
+            valueFiles:
+              - "$values/2_infrastructure/tenants/{{ .name }}.yaml"
+              - "$values/2_infrastructure/k8s/values/platform-values-prod.yaml"
+        - repoURL: https://github.com/example-org/platform.git
+          targetRevision: main
+          ref: values
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: "{{ .name }}"
+      syncPolicy:
+        automated: { prune: true, selfHeal: true }
+        syncOptions: [ServerSideApply=true]
+---
+# Tenant workloads: each tenant's own deploy repo, confined to its AppProject.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: tenant-workloads
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - git:
+        repoURL: https://github.com/example-org/platform.git
+        revision: main
+        files:
+          - path: 2_infrastructure/tenants/*.yaml
+  template:
+    metadata:
+      name: "{{ .name }}-workloads"
+      labels:
+        platform.example.io/tenant: "{{ .name }}"
+      annotations:
+        # ArgoCD notifications -> OTel gateway webhook -> DORA deployment events
+        notifications.argoproj.io/subscribe.on-deployed.otel-dora: ""
+        notifications.argoproj.io/subscribe.on-sync-failed.otel-dora: ""
+    spec:
+      project: "{{ .name }}"
+      source:
+        repoURL: "{{ .gitops.repoURL }}"
+        targetRevision: main
+        path: "{{ .gitops.path }}/prod"
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: "{{ .name }}"
+      syncPolicy:
+        automated: { prune: true, selfHeal: true }
+        retry:
+          limit: 3
+          backoff: { duration: 30s, factor: 2, maxDuration: 5m }

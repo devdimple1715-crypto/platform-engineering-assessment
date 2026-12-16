@@ -1,0 +1,41 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: otel-newrelic
+  namespace: argocd
+spec:
+  project: platform
+  source:
+    repoURL: https://github.com/example-org/platform.git
+    targetRevision: main
+    path: 3_observability/otel-newrelic/manifests   # kustomize
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: observability
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [CreateNamespace=false, ServerSideApply=true]
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: kube-state-metrics
+  namespace: argocd
+spec:
+  project: platform
+  source:
+    repoURL: https://prometheus-community.github.io/helm-charts
+    chart: kube-state-metrics
+    targetRevision: 6.1.0
+    helm:
+      valuesObject:
+        tolerations: [{ key: CriticalAddonsOnly, operator: Exists }]
+        nodeSelector: { platform.example.io/pool: core }
+        metricLabelsAllowlist:
+          - namespaces=[tenant.id,platform.example.io/cost-center]
+          - pods=[app.kubernetes.io/name]
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: observability
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }

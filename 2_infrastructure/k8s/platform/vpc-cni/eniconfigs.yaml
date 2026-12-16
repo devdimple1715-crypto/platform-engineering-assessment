@@ -1,0 +1,26 @@
+# VPC CNI custom networking: pods in AZ X get IPs from the 100.64.0.0/16 pod subnet in AZ X.
+# Subnet / SG IDs come from Terraform outputs (pod_subnet_ids_by_az, node_sg_id);
+# placeholder IDs shown here are replaced by the platform bootstrap.
+apiVersion: crd.k8s.amazonaws.com/v1alpha1
+kind: ENIConfig
+metadata:
+  name: eu-central-1a
+spec:
+  subnet: subnet-0aaaaaaaaaaaaaaaa
+  securityGroups: [sg-0nodesgplaceholder00]
+---
+apiVersion: crd.k8s.amazonaws.com/v1alpha1
+kind: ENIConfig
+metadata:
+  name: eu-central-1b
+spec:
+  subnet: subnet-0bbbbbbbbbbbbbbbb
+  securityGroups: [sg-0nodesgplaceholder00]
+---
+apiVersion: crd.k8s.amazonaws.com/v1alpha1
+kind: ENIConfig
+metadata:
+  name: eu-central-1c
+spec:
+  subnet: subnet-0cccccccccccccccc
+  securityGroups: [sg-0nodesgplaceholder00]

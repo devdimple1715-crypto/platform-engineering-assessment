@@ -1,0 +1,292 @@
+# Policy-as-code admission control (Kyverno). Applies to tenant namespaces, i.e. those
+# labelled platform.example.io/tenant. Platform namespaces are excluded by selector.
+# All policies Enforce; rolled out as Audit first in dev (see ADR-0004).
+---
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: restrict-image-registries
+  annotations:
+    policies.kyverno.io/title: Only images from the platform ECR (and approved mirrors)
+    policies.kyverno.io/severity: high
+spec:
+  validationFailureAction: Enforce
+  background: true
+  rules:
+    - name: ecr-only
+      match:
+        any:
+          - resources:
+              kinds: [Pod]
+              namespaceSelector:
+                matchExpressions:
+                  - { key: platform.example.io/tenant, operator: Exists }
+      validate:
+        message: "Images must come from the platform ECR (111122223333.dkr.ecr.eu-central-1.amazonaws.com)."
+        pattern:
+          spec:
+            =(initContainers):
+              - image: "111122223333.dkr.ecr.eu-central-1.amazonaws.com/*"
+            containers:
+              - image: "111122223333.dkr.ecr.eu-central-1.amazonaws.com/*"
+---
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: disallow-latest-tag
+  annotations:
+    policies.kyverno.io/severity: medium
+spec:
+  validationFailureAction: Enforce
+  background: true
+  rules:
+    - name: require-immutable-tag
+      match:
+        any:
+          - resources:
+              kinds: [Pod]
+              namespaceSelector:
+                matchExpressions:
+                  - { key: platform.example.io/tenant, operator: Exists }
+      validate:
+        message: "Use an immutable tag or digest; ':latest' is not allowed."
+        pattern:
+          spec:
+            containers:
+              - image: "!*:latest & *:*"
+---
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: require-requests-limits
+  annotations:
+    policies.kyverno.io/severity: medium
+spec:
+  validationFailureAction: Enforce
+  background: true
+  rules:
+    - name: cpu-memory
+      match:
+        any:
+          - resources:
+              kinds: [Pod]
+              namespaceSelector:
+                matchExpressions:
+                  - { key: platform.example.io/tenant, operator: Exists }
+      validate:
+        message: "CPU/memory requests and memory limits are required (showback + bin-packing)."
+        pattern:
+          spec:
+            containers:
+              - resources:
+                  requests:
+                    cpu: "?*"
+                    memory: "?*"
+                  limits:
+                    memory: "?*"
+---
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: require-tenant-labels
+  annotations:
+    policies.kyverno.io/severity: medium
+spec:
+  validationFailureAction: Enforce
+  background: false
+  rules:
+    - name: app-labels
+      match:
+        any:
+          - resources:
+              kinds: [Deployment, StatefulSet, Job, CronJob]
+              namespaceSelector:
+                matchExpressions:
+                  - { key: platform.example.io/tenant, operator: Exists }
+      validate:
+        message: "Workloads need app.kubernetes.io/name and app.kubernetes.io/version labels (telemetry + DORA)."
+        pattern:
+          metadata:
+            labels:
+              app.kubernetes.io/name: "?*"
+              app.kubernetes.io/version: "?*"
+---
+# Stamp tenant identity onto every Pod from its namespace label (cannot be spoofed by
+# the tenant, since it's derived server-side). Feeds cost allocation + telemetry.
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: add-tenant-label
+spec:
+  rules:
+    - name: copy-namespace-tenant
+      match:
+        any:
+          - resources:
+              kinds: [Pod]
+              namespaceSelector:
+                matchExpressions:
+                  - { key: platform.example.io/tenant, operator: Exists }
+      context:
+        - name: tenant
+          apiCall:
+            urlPath: "/api/v1/namespaces/{{request.namespace}}"
+            jmesPath: 'metadata.labels."platform.example.io/tenant"'
+      mutate:
+        patchStrategicMerge:
+          metadata:
+            labels:
+              platform.example.io/tenant: "{{ tenant }}"
+---
+# Only pods of tenant X may tolerate the dedicated-node taint of tenant X, and nobody may
+# tolerate CriticalAddonsOnly (core platform nodes).
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: restrict-dedicated-tolerations
+  annotations:
+    policies.kyverno.io/severity: high
+spec:
+  validationFailureAction: Enforce
+  background: true
+  rules:
+    - name: own-tenant-taint-only
+      match:
+        any:
+          - resources:
+              kinds: [Pod]
+              namespaceSelector:
+                matchExpressions:
+                  - { key: platform.example.io/tenant, operator: Exists }
+      validate:
+        message: "Pods may only tolerate their own tenant's dedicated-node taint."
+        foreach:
+          - list: "request.object.spec.tolerations || `[]`"
+            deny:
+              conditions:
+                any:
+                  - key: "{{ element.key || '' }}"
+                    operator: Equals
+                    value: CriticalAddonsOnly
+                  - key: "{{ element.key == 'platform.example.io/tenant' && element.value != request.namespace }}"
+                    operator: Equals
+                    value: true
+---
+# Defence in depth on top of PSA "restricted": block host namespaces/paths explicitly
+# (PSA labels could be removed by a namespace-label edit; this cannot).
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: disallow-host-access
+  annotations:
+    policies.kyverno.io/severity: high
+spec:
+  validationFailureAction: Enforce
+  background: true
+  rules:
+    - name: host-namespaces-and-paths
+      match:
+        any:
+          - resources:
+              kinds: [Pod]
+              namespaceSelector:
+                matchExpressions:
+                  - { key: platform.example.io/tenant, operator: Exists }
+      validate:
+        message: "hostNetwork/hostPID/hostIPC/hostPath are forbidden in tenant namespaces."
+        pattern:
+          spec:
+            =(hostNetwork): false
+            =(hostPID): false
+            =(hostIPC): false
+            =(volumes):
+              - X(hostPath): "null"
+---
+# Tenants cannot strip the PSA / tenant labels from their namespace.
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: protect-tenant-namespace-labels
+spec:
+  validationFailureAction: Enforce
+  background: false
+  rules:
+    - name: immutable-isolation-labels
+      match:
+        any:
+          - resources:
+              kinds: [Namespace]
+              selector:
+                matchExpressions:
+                  - { key: platform.example.io/tenant, operator: Exists }
+      exclude:
+        any:
+          - subjects:
+              - kind: ServiceAccount
+                name: argocd-application-controller
+                namespace: argocd
+      validate:
+        message: "Isolation labels on tenant namespaces are managed by the platform."
+        deny:
+          conditions:
+            any:
+              - key: "{{ request.object.metadata.labels.\"pod-security.kubernetes.io/enforce\" || '' }}"
+                operator: NotEquals
+                value: restricted
+              - key: "{{ request.object.metadata.labels.\"platform.example.io/tenant\" || '' }}"
+                operator: NotEquals
+                value: "{{ request.oldObject.metadata.labels.\"platform.example.io/tenant\" || '' }}"
+---
+# Supply chain: images in PCI namespaces must be cosign-signed by the CI key (KMS).
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: verify-image-signatures-pci
+  annotations:
+    policies.kyverno.io/severity: high
+spec:
+  validationFailureAction: Enforce
+  webhookTimeoutSeconds: 15
+  rules:
+    - name: cosign-kms
+      match:
+        any:
+          - resources:
+              kinds: [Pod]
+              namespaceSelector:
+                matchLabels:
+                  platform.example.io/compliance: pci
+      verifyImages:
+        - imageReferences:
+            - "111122223333.dkr.ecr.eu-central-1.amazonaws.com/*"
+          mutateDigest: true
+          verifyDigest: true
+          attestors:
+            - entries:
+                - keys:
+                    kms: awskms:///alias/platform-prod/cosign
+---
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: deny-cluster-secret-store-in-tenants
+  annotations:
+    policies.kyverno.io/severity: high
+spec:
+  validationFailureAction: Enforce
+  background: true
+  rules:
+    - name: namespaced-store-only
+      match:
+        any:
+          - resources:
+              kinds: [ExternalSecret]
+              namespaceSelector:
+                matchExpressions:
+                  - { key: platform.example.io/tenant, operator: Exists }
+      validate:
+        message: "Tenants must use their namespaced SecretStore (aws-secrets-manager)."
+        pattern:
+          spec:
+            secretStoreRef:
+              kind: SecretStore

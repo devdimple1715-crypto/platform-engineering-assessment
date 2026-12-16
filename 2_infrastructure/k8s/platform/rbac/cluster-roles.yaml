@@ -1,0 +1,85 @@
+# Cluster-scoped Kubernetes RBAC for platform personas. Tenant (namespaced) RBAC is in
+# the tenant chart. Groups are assigned by EKS Access Entries (kubernetes_groups).
+---
+# SRE on-call: read everything except Secrets, plus node cordon/drain for incident response.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: platform-sre
+rules:
+  # Core group listed explicitly so Secrets are NOT readable by SREs.
+  - apiGroups: [""]
+    resources: [pods, pods/log, services, endpoints, configmaps, events, namespaces, nodes,
+                persistentvolumes, persistentvolumeclaims, resourcequotas, limitranges, serviceaccounts]
+    verbs: [get, list, watch]
+  - apiGroups: [apps, batch, networking.k8s.io, policy, autoscaling]
+    resources: [deployments, replicasets, statefulsets, daemonsets, jobs, cronjobs, ingresses,
+                networkpolicies, poddisruptionbudgets, horizontalpodautoscalers]
+    verbs: [get, list, watch]
+  - apiGroups: [karpenter.sh, karpenter.k8s.aws, kyverno.io, argoproj.io]
+    resources: [nodepools, nodeclaims, ec2nodeclasses, clusterpolicies, policies, policyreports,
+                clusterpolicyreports, applications, applicationsets, appprojects]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get, list, watch, patch]
+  - apiGroups: [""]
+    resources: [pods/eviction]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: platform-sre
+subjects:
+  - kind: Group
+    apiGroup: rbac.authorization.k8s.io
+    name: platform:sre
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: platform-sre
+---
+# Lets tenants discover cluster-level info they need (their quota usage in
+# kubectl, StorageClasses, PriorityClasses) without listing other namespaces.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: tenant-cluster-discovery
+rules:
+  - apiGroups: [storage.k8s.io]
+    resources: [storageclasses]
+    verbs: [get, list]
+  - apiGroups: [scheduling.k8s.io]
+    resources: [priorityclasses]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: tenant-cluster-discovery
+subjects:
+  - kind: Group
+    apiGroup: rbac.authorization.k8s.io
+    name: system:authenticated
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: tenant-cluster-discovery
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: tenant-default
+value: 1000
+globalDefault: true
+preemptionPolicy: PreemptLowerPriority
+description: Default for tenant workloads; below platform-critical add-ons.
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: tenant-batch
+value: 100
+preemptionPolicy: Never
+description: Preemptible batch jobs (data-science etc.).
