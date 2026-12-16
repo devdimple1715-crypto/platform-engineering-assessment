@@ -1,0 +1,36 @@
+# Terraform
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+crash.log
+crash.*.log
+*.tfplan
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
+# Real tfvars may contain account specifics; only *.tfvars.example is committed
+*.tfvars
+!*.tfvars.example
+
+# Secrets
+.env
+*.pem
+*.key
+secrets*.yaml
+!**/external-secret*.yaml
+
+# Python / tooling
+__pycache__/
+.venv/
+venv/
+*.pyc
+.DS_Store
+.idea/
+.vscode/
+
+# Lock files are committed for root configs (environments) only
+2_infrastructure/terraform/modules/**/.terraform.lock.hcl
+3_observability/**/.terraform.lock.hcl

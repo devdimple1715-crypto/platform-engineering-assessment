@@ -1,0 +1,99 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TF_VERSION: 1.14.6
+  TFLINT_VERSION: v0.66.0
+  KUBECONFORM_VERSION: v0.7.0
+  HELM_VERSION: v3.19.0
+  TF_IN_AUTOMATION: "true"
+  TF_PLUGIN_CACHE_DIR: ${{ github.workspace }}/.terraform.d/plugin-cache
+
+jobs:
+  terraform:
+    name: terraform fmt / validate / tflint
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+      - run: mkdir -p "$TF_PLUGIN_CACHE_DIR"
+      - uses: actions/cache@v4
+        with:
+          path: ${{ env.TF_PLUGIN_CACHE_DIR }}
+          key: tf-plugins-${{ hashFiles('**/.terraform.lock.hcl', '**/versions.tf') }}
+      - name: terraform fmt
+        run: make fmt-check
+      - name: terraform validate (no backend, no AWS credentials)
+        run: make validate
+      - uses: terraform-linters/setup-tflint@v4
+        with:
+          tflint_version: ${{ env.TFLINT_VERSION }}
+      - name: tflint
+        run: make tflint
+        env:
+          GITHUB_TOKEN: ${{ github.token }}   # avoids rate limits when tflint --init downloads the AWS ruleset
+
+  kubernetes:
+    name: tenant schema / render / kubeconform
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+        with:
+          version: ${{ env.HELM_VERSION }}
+      - name: Install kubeconform
+        run: |
+          curl -sSL "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" | tar xz -C /usr/local/bin kubeconform
+      - name: Render tenant chart (helm enforces values.schema.json on every tenant file)
+        run: make render
+      - name: Rendered manifests are up to date
+        run: git diff --exit-code -- 2_infrastructure/k8s/rendered || (echo "::error::run 'make render' and commit" && exit 1)
+      - name: kubeconform (incl. CRDs)
+        run: make kubeconform
+      - name: kubeconform (kustomize build of OTel stack)
+        run: |
+          kubectl kustomize --load-restrictor LoadRestrictionsNone 3_observability/otel-newrelic/manifests \
+            | kubeconform -strict -summary -schema-location default \
+              -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' -
+
+  checkov:
+    name: checkov (terraform + kubernetes)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: azure/setup-helm@v4
+        with:
+          version: ${{ env.HELM_VERSION }}
+      - run: pip install --quiet "checkov==3.4.*"
+      - run: make checkov
+
+  observability:
+    name: otel config / dashboards
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: otelcol validate (docker image)
+        run: make otel-validate
+      - name: Dashboards JSON regenerated and committed
+        run: |
+          python3 3_observability/otel-newrelic/dashboards/generate.py
+          git diff --exit-code -- 3_observability/otel-newrelic/dashboards || (echo "::error::run dashboards/generate.py and commit" && exit 1)
+      - name: Pipeline emitter lint
+        run: shellcheck 3_observability/otel-newrelic/pipeline-metrics/emit-pipeline-metrics.sh scripts/*.sh
