@@ -1,0 +1,7 @@
+# Copy to backend.hcl (git-ignored values are fine to commit here as they contain no secrets).
+bucket       = "examplecorp-terraform-state-eu-central-1"
+key          = "platform/prod/terraform.tfstate"
+region       = "eu-central-1"
+encrypt      = true
+kms_key_id   = "alias/terraform-state"
+use_lockfile = true

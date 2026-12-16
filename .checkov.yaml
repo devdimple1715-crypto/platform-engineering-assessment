@@ -1,0 +1,17 @@
+# Checkov config for Terraform (Kubernetes is scanned by a separate invocation in the
+# Makefile because multi-directory runs drop kubernetes results).
+# Every skip is a conscious decision - see SECURITY.md#static-analysis-findings.
+# Resource-specific suppressions live inline as `# checkov:skip=<ID>: <reason>`.
+directory:
+  - 2_infrastructure/terraform/environments/prod
+framework:
+  - terraform
+download-external-modules: false
+compact: true
+quiet: true
+skip-path:
+  - .terraform
+skip-check:
+  - CKV_TF_1    # module source commit hash - local modules only
+  - CKV2_AWS_5  # "SG not attached" - SGs are consumed cross-module (false positive)
+skip-download: true   # no outbound calls to Prisma Cloud
