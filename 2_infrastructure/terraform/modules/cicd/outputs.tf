@@ -12,3 +12,8 @@ output "cosign_key_alias" {
   description = "KMS alias used by cosign (awskms:///alias/...)."
   value       = aws_kms_alias.cosign.name
 }
+
+output "cosign_key_arn" {
+  description = "KMS key ARN used to sign images (read by Kyverno to verify them)."
+  value       = aws_kms_key.cosign.arn
+}

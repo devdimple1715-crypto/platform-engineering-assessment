@@ -35,7 +35,7 @@
 - **Private EKS endpoint** in prod; API access only from `admin_cidrs` (VPN / in-VPC runners).
 - Control-plane ENIs and RDS sit in **intra/database subnets with no internet route**.
 - Security group tiers: `internet → ALB:443 → nodes/pods → RDS:5432`; the endpoint SG allows only 443 from the VPC and pod CIDRs; the default SG is locked down.
-- **NetworkPolicy default-deny** in every tenant namespace and in `observability`. Cross-tenant traffic is opt-in, declared by the **callee** in its tenant YAML (`allowIngressFromNamespaces`). Internet egress is limited to declared CIDRs.
+- **NetworkPolicy default-deny** in every tenant namespace and in `observability`. Cross-tenant traffic is opt-in on **both sides**: the callee lists the caller (`allowIngressFromNamespaces`) and the caller lists the callee (`allowEgressToNamespaces`). Internet egress is limited to declared CIDRs.
 - **AWS WAF** on the shared ALB: IP reputation, Common, KnownBadInputs (Log4j), SQLi, and a rate limit of 2,000 requests per 5 min per IP. Logs go to CloudWatch (KMS, 1 y) with the `authorization` header redacted.
 - VPC flow logs (all traffic, 60 s aggregation, KMS, 1 y).
 
@@ -66,7 +66,7 @@ All KMS keys have rotation enabled, a 30-day deletion window, and narrow key pol
 - EKS control-plane logs (api, **audit**, authenticator, controllerManager, scheduler) go to CloudWatch with KMS encryption and 1-year retention.
 - CloudTrail (organization trail, assumed to exist) and GuardDuty **EKS Protection + Runtime Monitoring** (recommended, account-level, outside this repo).
 - Kyverno PolicyReports become `kyverno_policy_results` metrics in New Relic, with a per-tenant violations panel.
-- The break-glass assume event triggers an EventBridge rule, which pages on-call.
+- The break-glass assume event triggers an EventBridge rule, which notifies the `security-alerts` SNS topic (`security_alert_emails`; subscribe the paging tool there).
 
 ## 7. Best-practices checklist (enforced or implemented)
 

@@ -168,7 +168,11 @@ spec:
                   - key: "{{ element.key || '' }}"
                     operator: Equals
                     value: CriticalAddonsOnly
-                  - key: "{{ element.key == 'platform.example.io/tenant' && element.value != request.namespace }}"
+                  # An empty key with operator Exists tolerates EVERY taint.
+                  - key: "{{ (element.key || '') == '' }}"
+                    operator: Equals
+                    value: true
+                  - key: "{{ element.key == 'platform.example.io/tenant' && (element.value || '') != request.namespace }}"
                     operator: Equals
                     value: true
 ---

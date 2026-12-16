@@ -291,7 +291,7 @@
                 "accountIds": [
                   1234567
                 ],
-                "query": "FROM Metric SELECT sum(argocd_app_sync) WHERE phase != 'Succeeded' FACET tenant.id TIMESERIES"
+                "query": "FROM Metric SELECT sum(argocd_app_sync_total) WHERE phase != 'Succeeded' FACET tenant.id TIMESERIES"
               }
             ],
             "platformOptions": {

@@ -43,7 +43,7 @@ locals {
     }
     karpenter-provisioning-errors = {
       description = "Karpenter cannot launch capacity (ICE, quota, IAM). Pending pods will follow."
-      query       = "FROM Metric SELECT rate(sum(karpenter_cloudprovider_errors), 5 minutes)"
+      query       = "FROM Metric SELECT rate(sum(karpenter_cloudprovider_errors_total), 5 minutes)"
       critical    = 5
       warning     = 0
       duration    = 900
@@ -57,7 +57,7 @@ locals {
     }
     argocd-sync-failures = {
       description = "ArgoCD sync failures across tenants (GitOps control plane health)."
-      query       = "FROM Metric SELECT rate(sum(argocd_app_sync), 15 minutes) WHERE phase IN ('Error', 'Failed')"
+      query       = "FROM Metric SELECT rate(sum(argocd_app_sync_total), 15 minutes) WHERE phase IN ('Error', 'Failed')"
       critical    = 10
       warning     = 3
       duration    = 900

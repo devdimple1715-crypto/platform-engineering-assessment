@@ -137,3 +137,79 @@ resource "aws_cloudwatch_event_rule" "break_glass_used" {
   })
   tags = var.tags
 }
+
+data "aws_iam_policy_document" "security_alerts_key" {
+  # checkov:skip=CKV_AWS_109: key policy - Resource "*" means this key only
+  # checkov:skip=CKV_AWS_111: key policy - Resource "*" means this key only
+  # checkov:skip=CKV_AWS_356: key policy - Resource "*" means this key only
+  statement {
+    sid       = "AccountAdmin"
+    actions   = ["kms:*"]
+    resources = ["*"]
+    principals {
+      type        = "AWS"
+      identifiers = ["arn:${local.partition}:iam::${local.account_id}:root"]
+    }
+  }
+
+  # EventBridge cannot publish to a topic encrypted with the AWS-managed SNS key.
+  statement {
+    sid       = "EventBridgePublish"
+    actions   = ["kms:Decrypt", "kms:GenerateDataKey*"]
+    resources = ["*"]
+    principals {
+      type        = "Service"
+      identifiers = ["events.amazonaws.com"]
+    }
+  }
+}
+
+resource "aws_kms_key" "security_alerts" {
+  description             = "${var.name} security alert topic"
+  enable_key_rotation     = true
+  deletion_window_in_days = 30
+  policy                  = data.aws_iam_policy_document.security_alerts_key.json
+  tags                    = var.tags
+}
+
+resource "aws_sns_topic" "security_alerts" {
+  name              = "${var.name}-security-alerts"
+  kms_master_key_id = aws_kms_key.security_alerts.arn
+  tags              = var.tags
+}
+
+data "aws_iam_policy_document" "security_alerts_topic" {
+  statement {
+    sid       = "EventBridgePublish"
+    actions   = ["sns:Publish"]
+    resources = [aws_sns_topic.security_alerts.arn]
+    principals {
+      type        = "Service"
+      identifiers = ["events.amazonaws.com"]
+    }
+    condition {
+      test     = "ArnEquals"
+      variable = "aws:SourceArn"
+      values   = [aws_cloudwatch_event_rule.break_glass_used.arn]
+    }
+  }
+}
+
+resource "aws_sns_topic_policy" "security_alerts" {
+  arn    = aws_sns_topic.security_alerts.arn
+  policy = data.aws_iam_policy_document.security_alerts_topic.json
+}
+
+resource "aws_cloudwatch_event_target" "break_glass_used" {
+  rule      = aws_cloudwatch_event_rule.break_glass_used.name
+  target_id = "SecurityAlerts"
+  arn       = aws_sns_topic.security_alerts.arn
+}
+
+resource "aws_sns_topic_subscription" "security_alerts" {
+  for_each = toset(var.security_alert_emails)
+
+  topic_arn = aws_sns_topic.security_alerts.arn
+  protocol  = "email"
+  endpoint  = each.value
+}

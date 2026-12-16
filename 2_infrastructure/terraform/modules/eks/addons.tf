@@ -16,6 +16,18 @@ locals {
       AWS_VPC_K8S_CNI_CUSTOM_NETWORK_CFG = "true"
       ENI_CONFIG_LABEL_DEF               = "topology.kubernetes.io/zone"
     }
+    # ENIConfigs must exist before the first node: without them no pod gets an IP, so
+    # ArgoCD could never start to deliver them from Git.
+    eniConfig = {
+      create = true
+      region = local.region
+      subnets = {
+        for az, subnet_id in var.pod_subnet_ids_by_az : az => {
+          id             = subnet_id
+          securityGroups = [var.node_security_group_id]
+        }
+      }
+    }
     enableNetworkPolicy = "true"
     nodeAgent = {
       enablePolicyEventLogs = "true"

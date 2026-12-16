@@ -6,7 +6,7 @@
 terraform/
 ├── modules/
 │   ├── kms/               platform CMKs (eks, logs, rds, artifacts, backup), rotation on
-│   ├── vpc/               3-AZ VPC, 100.64/16 pod CIDR, NAT per AZ, 13 VPC endpoints, flow logs
+│   ├── vpc/               3-AZ VPC, 100.64/16 pod CIDR, NAT per AZ, 14 VPC endpoints, flow logs
 │   ├── security-groups/   ALB / nodes / control plane / RDS tiers
 │   ├── eks/               EKS (private, API auth, KMS), core MNG, add-ons + Pod Identity,
 │   │                      access entries, OIDC provider, Karpenter IAM + interruption queue
@@ -56,8 +56,8 @@ terraform apply                                 # Karpenter + ArgoCD + root app 
 After bootstrap:
 
 1. `aws eks update-kubeconfig --name platform-prod --region eu-central-1`
-2. Render `ENIConfig` and `EC2NodeClass` values from outputs (`pod_subnet_ids_by_az`, `node_security_group_id`, `karpenter_node_role_name`) into `k8s/platform/` (a CI job does this on apply).
-3. ArgoCD syncs everything else: Kyverno, ESO, Velero, the OTel collectors and all tenants.
+2. Check the environment-specific names in `k8s/platform/` (cluster name, node role, Velero bucket) match the Terraform outputs. ENIConfigs are created by the VPC CNI add-on.
+3. ArgoCD syncs everything else: Kyverno, ESO, Velero, the AWS Load Balancer Controller, metrics-server, the OTel collectors and all tenants.
 
 ## Onboard a tenant
 

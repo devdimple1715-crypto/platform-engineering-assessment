@@ -14,19 +14,4 @@ spec:
     snapshotVolumes: true
     ttl: 720h0m0s           # 30 days
     storageLocation: default
----
-# Namespaces opting into a tighter RPO label themselves backup=hourly (via tenant YAML).
-apiVersion: velero.io/v1
-kind: Schedule
-metadata:
-  name: hourly-labelled
-  namespace: velero
-spec:
-  schedule: "15 * * * *"
-  template:
-    labelSelector:
-      matchLabels:
-        backup: hourly
-    snapshotVolumes: true
-    ttl: 48h0m0s
-    storageLocation: default
+# Hourly backups are per tenant: set `backup.hourly: true` in the tenant YAML (tenant chart).

@@ -182,6 +182,28 @@ data "aws_iam_policy_document" "karpenter_controller" {
     }
   }
 
+  # Karpenter tags instances (Name, nodeclaim) after launch, outside the create call.
+  statement {
+    sid       = "AllowScopedResourceTagging"
+    actions   = ["ec2:CreateTags"]
+    resources = ["arn:${local.partition}:ec2:${local.region}:*:instance/*"]
+    condition {
+      test     = "StringEquals"
+      variable = "aws:ResourceTag/kubernetes.io/cluster/${var.cluster_name}"
+      values   = ["owned"]
+    }
+    condition {
+      test     = "StringLike"
+      variable = "aws:ResourceTag/karpenter.sh/nodepool"
+      values   = ["*"]
+    }
+    condition {
+      test     = "ForAllValues:StringEquals"
+      variable = "aws:TagKeys"
+      values   = ["eks:eks-cluster-name", "karpenter.sh/nodeclaim", "Name"]
+    }
+  }
+
   statement {
     sid       = "AllowScopedDeletion"
     actions   = ["ec2:TerminateInstances", "ec2:DeleteLaunchTemplate"]
@@ -244,11 +266,31 @@ data "aws_iam_policy_document" "karpenter_controller" {
     }
   }
 
+  # A profile being created has no resource tags yet, so creation is scoped on REQUEST tags.
+  statement {
+    sid       = "AllowScopedInstanceProfileCreationActions"
+    actions   = ["iam:CreateInstanceProfile", "iam:TagInstanceProfile"]
+    resources = ["arn:${local.partition}:iam::${local.account_id}:instance-profile/*"]
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestTag/kubernetes.io/cluster/${var.cluster_name}"
+      values   = ["owned"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestTag/topology.kubernetes.io/region"
+      values   = [local.region]
+    }
+    condition {
+      test     = "StringLike"
+      variable = "aws:RequestTag/karpenter.k8s.aws/ec2nodeclass"
+      values   = ["*"]
+    }
+  }
+
   statement {
     sid = "AllowScopedInstanceProfileActions"
     actions = [
-      "iam:CreateInstanceProfile",
-      "iam:TagInstanceProfile",
       "iam:AddRoleToInstanceProfile",
       "iam:RemoveRoleFromInstanceProfile",
       "iam:DeleteInstanceProfile",

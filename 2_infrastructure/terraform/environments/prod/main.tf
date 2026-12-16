@@ -72,6 +72,7 @@ module "iam_rbac" {
   name                       = local.name
   allowed_regions            = [var.region, var.dr_region]
   break_glass_principal_arns = var.break_glass_principal_arns
+  security_alert_emails      = var.security_alert_emails
 }
 
 module "s3" {

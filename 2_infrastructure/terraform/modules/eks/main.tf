@@ -184,7 +184,8 @@ resource "aws_eks_node_group" "core" {
 
   tags = var.tags
 
-  depends_on = [aws_iam_role_policy_attachment.node]
+  # CNI (with ENIConfigs) and the Pod Identity agent must be in place before nodes join.
+  depends_on = [aws_iam_role_policy_attachment.node, aws_eks_addon.before_compute]
 
   lifecycle {
     ignore_changes = [scaling_config[0].desired_size]

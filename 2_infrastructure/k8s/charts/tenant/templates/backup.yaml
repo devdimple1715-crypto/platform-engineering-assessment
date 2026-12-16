@@ -1,0 +1,17 @@
+{{- if .Values.backup.hourly }}
+# Tighter RPO for this tenant, on top of the platform-wide daily backup.
+apiVersion: velero.io/v1
+kind: Schedule
+metadata:
+  name: hourly-{{ .Values.name }}
+  namespace: velero
+  labels:
+    {{- include "tenant.labels" . | nindent 4 }}
+spec:
+  schedule: "15 * * * *"
+  template:
+    includedNamespaces: [{{ .Values.name }}]
+    snapshotVolumes: true
+    ttl: 48h0m0s
+    storageLocation: default
+{{- end }}

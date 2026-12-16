@@ -317,7 +317,7 @@
                 "accountIds": [
                   1234567
                 ],
-                "query": "FROM Metric SELECT rate(sum(karpenter_cloudprovider_errors), 5 minutes) FACET error TIMESERIES"
+                "query": "FROM Metric SELECT rate(sum(karpenter_cloudprovider_errors_total), 5 minutes) FACET error TIMESERIES"
               }
             ],
             "platformOptions": {

@@ -43,6 +43,26 @@ spec:
       ports:
         - { protocol: TCP, port: 8080 }
 ---
+# Cluster collector scrapes kube-state-metrics and the collectors' own metrics.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-cluster-collector-scrape
+  namespace: observability
+spec:
+  podSelector:
+    matchExpressions:
+      - { key: app.kubernetes.io/name, operator: In, values: [kube-state-metrics, otel-gateway] }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: otel-cluster
+      ports:
+        - { protocol: TCP, port: 8080 }   # kube-state-metrics
+        - { protocol: TCP, port: 8888 }   # otel-gateway self-metrics
+---
 # Collectors need: DNS, intra-namespace, kube-apiserver/kubelet (443/10250), scrape
 # targets, and New Relic OTLP (443 public). NR's IP ranges change, so 443 to 0.0.0.0/0
 # is allowed for collectors ONLY (excluding private ranges except the VPC).

@@ -33,10 +33,14 @@ dedicatedPool:
 
 network:
   allowIngressFromNamespaces: []
+  allowEgressToNamespaces: []
   allowEgressCidrs: []
 
 database:
   enabled: false
+
+backup:
+  hourly: false   # true = hourly Velero backup of this namespace, on top of the daily one
 
 ecrRepositories: []
 github:

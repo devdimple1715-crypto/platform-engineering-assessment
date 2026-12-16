@@ -9,6 +9,11 @@ output "break_glass_role_arn" {
 }
 
 output "break_glass_event_rule_name" {
-  description = "EventBridge rule to target with the on-call SNS topic / New Relic webhook."
+  description = "EventBridge rule that fires when break-glass is assumed."
   value       = aws_cloudwatch_event_rule.break_glass_used.name
+}
+
+output "security_alerts_topic_arn" {
+  description = "SNS topic for security alerts; subscribe the paging tool here."
+  value       = aws_sns_topic.security_alerts.arn
 }

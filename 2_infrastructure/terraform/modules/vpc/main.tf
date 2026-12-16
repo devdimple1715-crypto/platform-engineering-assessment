@@ -243,6 +243,14 @@ resource "aws_vpc_endpoint" "interface" {
   subnet_ids          = [for s in aws_subnet.private : s.id]
   security_group_ids  = [aws_security_group.endpoints.id]
 
+  # Resolve S3 to the interface endpoint for in-VPC clients too, not just on-prem resolvers.
+  dynamic "dns_options" {
+    for_each = each.value == "s3" ? [1] : []
+    content {
+      private_dns_only_for_inbound_resolver_endpoint = false
+    }
+  }
+
   tags = merge(var.tags, { Name = "${var.name}-${each.value}" })
 }
 

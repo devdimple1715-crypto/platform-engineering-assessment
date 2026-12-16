@@ -1,5 +1,5 @@
-# Platform-injected values for the tenant chart (prod). Generated from Terraform outputs
-# by `terraform output -json | scripts/...` in the bootstrap step; committed for review.
+# Platform-injected values for the tenant chart (prod). Maintained by hand: keep in
+# sync with the prod Terraform inputs (account, region, vpc_cidr and the database subnets).
 platform:
   name: platform-prod
   clusterName: platform-prod

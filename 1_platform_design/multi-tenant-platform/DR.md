@@ -19,8 +19,8 @@ Teams whose services need RTO under 1 h can opt into warm standby for their own 
 | **AZ failure** | **< 5 min** (automatic) | 0 | 3 AZs, topology spread, NAT per AZ, RDS Multi-AZ failover (~60-120 s), EKS zonal shift |
 | Bad deploy / config | < 15 min | 0 | ArgoCD rollback (Git revert), immutable images |
 | Accidental data deletion (DB) | < 1 h | **≤ 5 min** | RDS PITR (14 d) to a new instance |
-| Accidental deletion (S3 / namespace) | < 1 h | 0 (versioning) / ≤ 1 h (Velero hourly) | S3 versioning + replicas; Velero restore |
-| Cluster loss (corrupt etcd, failed upgrade) | **< 2 h** | ≤ 1 h for PVs, 0 for Git state | new cluster from Terraform + ArgoCD resync + Velero PV restore |
+| Accidental deletion (S3 / namespace) | < 1 h | 0 (versioning) / ≤ 24 h (Velero daily), ≤ 1 h with `backup.hourly: true` | S3 versioning + replicas; Velero restore |
+| Cluster loss (corrupt etcd, failed upgrade) | **< 2 h** | ≤ 24 h for PVs (≤ 1 h with `backup.hourly: true`), 0 for Git state | new cluster from Terraform + ArgoCD resync + Velero PV restore |
 | **Region loss (eu-central-1)** | **< 4 h** | **≤ 15 min** | pilot light in eu-west-1: replicated RDS backups (PITR), S3 CRR with RTC (15 min SLA), IaC |
 
 ## 3. Backup inventory
@@ -30,7 +30,7 @@ Teams whose services need RTO under 1 h can opt into warm standby for their own 
 | RDS PostgreSQL | automated backups + **PITR**, Multi-AZ, final snapshot on delete, deletion protection | `aws_db_instance_automated_backups_replication` → eu-west-1 (KMS key in eu-west-1) | 14 d (prod) | platform |
 | S3 artifacts / tenant-data / velero | versioning, noncurrent retention 90 d | **CRR** + Replication Time Control → `*-dr` buckets (eu-west-1, own KMS key) | per lifecycle rules | platform |
 | Kubernetes desired state | Git (platform repo, tenant deploy repos) | GitHub (SaaS, multi-region) | forever | everyone |
-| Persistent volumes + cluster objects | **Velero** (daily full, hourly for namespaces labelled `backup=hourly`), EBS snapshots | velero bucket is CRR-replicated; EBS snapshot copy (Velero plugin config) | 30 d daily / 48 h hourly | platform |
+| Persistent volumes + cluster objects | **Velero** (daily full, hourly for tenants with `backup.hourly: true`), EBS snapshots | velero bucket is CRR-replicated; EBS snapshot copy (Velero plugin config) | 30 d daily / 48 h hourly | platform |
 | Secrets | Secrets Manager (managed durability) | **replica secrets** in eu-west-1 (`replica` block, follow-up) | — | platform |
 | Terraform state | S3 (versioned, KMS) with native locking | CRR on the state bucket (bootstrap account) | versions 90 d | platform |
 | ECR images | ECR (11 9s durability) | ECR **cross-region replication** rule (follow-up, 1 rule) | lifecycle | platform |

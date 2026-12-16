@@ -61,6 +61,17 @@ receivers:
               regex: kyverno_(policy_results_total|admission_requests_total|admission_review_duration_seconds.*)
               action: keep
 
+        # Gateway self-metrics: feed the export-failure and heartbeat alerts.
+        - job_name: otel-gateway
+          dns_sd_configs:
+            - names: [otel-gateway-headless.observability.svc.cluster.local]
+              type: A
+              port: 8888
+          metric_relabel_configs:
+            - source_labels: [__name__]
+              regex: otelcol_(exporter_(sent|send_failed)_.*|exporter_queue_(size|capacity)|process_uptime)
+              action: keep
+
 processors:
   memory_limiter:
     check_interval: 1s
@@ -78,6 +89,7 @@ processors:
           - set(attributes["tenant.id"], attributes["namespace"]) where attributes["namespace"] != nil
           - set(attributes["tenant.id"], attributes["dest_namespace"]) where attributes["dest_namespace"] != nil
           - set(attributes["tenant.id"], attributes["resource_namespace"]) where attributes["resource_namespace"] != nil
+          - set(attributes["k8s.namespace.name"], attributes["tenant.id"]) where attributes["tenant.id"] != nil
       - context: resource
         statements:
           - set(attributes["tenant.id"], attributes["k8s.namespace.name"]) where attributes["k8s.namespace.name"] != nil
@@ -91,6 +103,22 @@ processors:
       - context: log
         statements:
           - set(attributes["tenant.id"], body["object"]["metadata"]["namespace"]) where body["object"]["metadata"]["namespace"] != nil
+          - set(attributes["k8s.namespace.name"], attributes["tenant.id"]) where attributes["tenant.id"] != nil
+
+  # The gateway routes PCI tenants on RESOURCE attribute tenant.compliance. Promote the namespace
+  # to the resource, then look up its labels, or PCI data lands in the shared account.
+  groupbyattrs/namespace:
+    keys: [k8s.namespace.name]
+
+  k8sattributes/namespace:
+    auth_type: serviceAccount
+    pod_association:            # never "connection": these are not the sender's own metrics
+      - sources: [{ from: resource_attribute, name: k8s.pod.uid }]
+    extract:
+      metadata: [k8s.namespace.name]
+      labels:
+        - { tag_name: tenant.cost_center, key: platform.example.io/cost-center, from: namespace }
+        - { tag_name: tenant.compliance, key: platform.example.io/compliance, from: namespace }
 
   resource:
     attributes:
@@ -115,9 +143,9 @@ service:
   pipelines:
     metrics:
       receivers: [k8s_cluster, prometheus]
-      processors: [memory_limiter, transform/tenant, resource, batch]
+      processors: [memory_limiter, transform/tenant, groupbyattrs/namespace, k8sattributes/namespace, resource, batch]
       exporters: [otlp/gateway]
     logs:
       receivers: [k8sobjects]
-      processors: [memory_limiter, transform/tenant, resource, batch]
+      processors: [memory_limiter, transform/tenant, groupbyattrs/namespace, k8sattributes/namespace, resource, batch]
       exporters: [otlp/gateway]

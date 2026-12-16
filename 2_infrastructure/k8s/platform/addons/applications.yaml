@@ -1,0 +1,148 @@
+# Controllers behind the custom resources in this directory tree. Their CRDs install first
+# (sync-wave -5); the root app retries until they are available. AWS access comes from the
+# Pod Identity associations in Terraform (environments/*/platform.tf), which are keyed on the
+# namespace and service account names used here.
+#
+# Kyverno is held at 1.18: ClusterPolicy is deprecated and planned for removal in 1.20. Migrate
+# platform/kyverno to the CEL policy types before upgrading past 1.19.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: kyverno
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  project: platform
+  source:
+    repoURL: https://kyverno.github.io/kyverno/
+    chart: kyverno
+    targetRevision: 3.8.2
+    helm:
+      valuesObject:
+        global:
+          tolerations: [{ key: CriticalAddonsOnly, operator: Exists }]
+        admissionController: { replicas: 3 }
+        backgroundController: { replicas: 2 }
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kyverno
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [CreateNamespace=true, ServerSideApply=true]
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: external-secrets
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  project: platform
+  source:
+    repoURL: https://charts.external-secrets.io
+    chart: external-secrets
+    targetRevision: 2.15.0
+    helm:
+      valuesObject:
+        installCRDs: true
+        replicaCount: 2
+        global:
+          tolerations: [{ key: CriticalAddonsOnly, operator: Exists }]
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: external-secrets
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [CreateNamespace=true, ServerSideApply=true]
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: velero
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  project: platform
+  source:
+    repoURL: https://vmware-tanzu.github.io/helm-charts
+    chart: velero
+    targetRevision: 12.2.6
+    helm:
+      valuesObject:
+        tolerations: [{ key: CriticalAddonsOnly, operator: Exists }]
+        serviceAccount: { server: { name: velero } }
+        credentials: { useSecret: false }   # Pod Identity
+        initContainers:
+          - name: velero-plugin-for-aws
+            image: velero/velero-plugin-for-aws:v1.14.5
+            volumeMounts: [{ mountPath: /target, name: plugins }]
+        configuration:
+          backupStorageLocation:
+            - name: default
+              provider: aws
+              bucket: examplecorp-platform-prod-velero   # <org_prefix>-<cluster>-velero
+              config: { region: eu-central-1 }
+          volumeSnapshotLocation:
+            - name: default
+              provider: aws
+              config: { region: eu-central-1 }
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: velero
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [CreateNamespace=true, ServerSideApply=true]
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: aws-load-balancer-controller
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  project: platform
+  source:
+    repoURL: https://aws.github.io/eks-charts
+    chart: aws-load-balancer-controller
+    targetRevision: 3.8.0
+    helm:
+      valuesObject:
+        tolerations: [{ key: CriticalAddonsOnly, operator: Exists }]
+        clusterName: platform-prod
+        region: eu-central-1
+        vpcTags: { Name: platform-prod }   # IMDS hop limit 1: pods cannot discover the VPC themselves
+        enableServiceMutatorWebhook: false  # LoadBalancer Services are not used
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kube-system
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [CreateNamespace=true, ServerSideApply=true]
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: metrics-server
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  project: platform
+  source:
+    repoURL: https://kubernetes-sigs.github.io/metrics-server/
+    chart: metrics-server
+    targetRevision: 3.14.0
+    helm:
+      valuesObject:
+        tolerations: [{ key: CriticalAddonsOnly, operator: Exists }]
+        replicas: 2
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kube-system
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [CreateNamespace=true, ServerSideApply=true]

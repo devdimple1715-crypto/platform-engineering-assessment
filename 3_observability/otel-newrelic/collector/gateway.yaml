@@ -201,6 +201,10 @@ service:
               prometheus:
                 host: ${env:MY_POD_IP}
                 port: 8888
+                # Keep plain names (otelcol_exporter_sent_spans): alerts and dashboards use them.
+                without_type_suffix: true
+                without_units: true
+                without_scope_info: true
   pipelines:
     # ---- ingest + common processing ----
     traces/in:

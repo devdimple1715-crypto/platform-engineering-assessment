@@ -1,6 +1,9 @@
 # argo-cd Helm chart values (installed once by Terraform/bootstrap, then self-managed).
 global:
   domain: argocd.platform.example.com
+  # ArgoCD delivers the Karpenter NodePools, so on first boot only the tainted core nodes exist.
+  tolerations:
+    - { key: CriticalAddonsOnly, operator: Exists }
 configs:
   params:
     server.insecure: false
@@ -26,13 +29,13 @@ configs:
             redirectURI: https://argocd.platform.example.com/api/dex/callback
             groupsAttr: groups
   rbac:
-    policy.default: role:readonly
+    policy.default: ""     # no implicit access: tenants see only their own AppProject
     policy.csv: |
       g, platform-admins, role:admin
 controller:
   replicas: 3          # = shards; raise to ~1 shard per 15-20 tenants
   resources:
-    requests: { cpu: "1", memory: 2Gi }
+    requests: { cpu: 500m, memory: 1Gi }   # must fit on the 3 core nodes at bootstrap
     limits: { memory: 4Gi }
   metrics: { enabled: true }
 repoServer:
@@ -58,7 +61,7 @@ notifications:
         otel-dora:
           method: POST
           body: |
-            {"tenant":"{{.app.metadata.labels.platform\.example\.io/tenant}}","app":"{{.app.metadata.name}}",
+            {"tenant":"{{index .app.metadata.labels "platform.example.io/tenant"}}","app":"{{.app.metadata.name}}",
              "revision":"{{.app.status.sync.revision}}","phase":"{{.app.status.operationState.phase}}",
              "startedAt":"{{.app.status.operationState.startedAt}}","finishedAt":"{{.app.status.operationState.finishedAt}}"}
   triggers:

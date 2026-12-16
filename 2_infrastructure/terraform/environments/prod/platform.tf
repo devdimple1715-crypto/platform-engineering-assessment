@@ -205,6 +205,41 @@ resource "aws_eks_pod_identity_association" "external_secrets" {
   role_arn        = aws_iam_role.external_secrets.arn
 }
 
+# --- Kyverno admission controller: reads signatures from ECR + the cosign public key ---
+resource "aws_iam_role" "kyverno" {
+  name               = "${local.name}-kyverno"
+  assume_role_policy = data.aws_iam_policy_document.pod_identity_assume.json
+}
+
+data "aws_iam_policy_document" "kyverno" {
+  # checkov:skip=CKV_AWS_356: ecr:GetAuthorizationToken does not support resource-level permissions
+  statement {
+    actions   = ["ecr:GetAuthorizationToken"]
+    resources = ["*"]
+  }
+  statement {
+    actions   = ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:DescribeImages"]
+    resources = ["arn:aws:ecr:${var.region}:${var.aws_account_id}:repository/*"]
+  }
+  statement {
+    actions   = ["kms:GetPublicKey", "kms:DescribeKey", "kms:Verify"]
+    resources = [module.cicd.cosign_key_arn]
+  }
+}
+
+resource "aws_iam_role_policy" "kyverno" {
+  name   = "verify-image-signatures"
+  role   = aws_iam_role.kyverno.id
+  policy = data.aws_iam_policy_document.kyverno.json
+}
+
+resource "aws_eks_pod_identity_association" "kyverno" {
+  cluster_name    = module.eks.cluster_name
+  namespace       = "kyverno"
+  service_account = "kyverno-admission-controller"
+  role_arn        = aws_iam_role.kyverno.arn
+}
+
 ############################################
 # Bootstrap: Karpenter (must exist before tenant nodes) + ArgoCD (+ root app).
 # After this, every in-cluster component is reconciled by ArgoCD from Git.
@@ -237,6 +272,9 @@ resource "helm_release" "karpenter" {
       }
     }
   })]
+
+  # Nodes, CoreDNS and the admin access entry must exist first.
+  depends_on = [module.eks]
 }
 
 resource "helm_release" "argocd" {
@@ -274,7 +312,12 @@ resource "helm_release" "argocd_root" {
           directory      = { recurse = true }
         }
         destination = { server = "https://kubernetes.default.svc", namespace = "argocd" }
-        syncPolicy  = { automated = { prune = true, selfHeal = true } }
+        syncPolicy = {
+          automated = { prune = true, selfHeal = true }
+          # CRDs arrive with the add-on Applications, so custom resources may need a retry.
+          syncOptions = ["SkipDryRunOnMissingResource=true"]
+          retry       = { limit = 10, backoff = { duration = "30s", factor = 2, maxDuration = "5m" } }
+        }
       }
     }
   })]

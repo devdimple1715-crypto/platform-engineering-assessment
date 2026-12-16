@@ -51,7 +51,7 @@
 | **Tenant nodes (Karpenter)** | 34 → 84 node-equivalents, 70 % spot | **5,276** | **13,036** |
 | EBS (node root volumes) | 80 GB per node | 273 | 668 |
 | NAT gateways | 3 × 730 h + data | 167 | 247 |
-| VPC interface endpoints | 12 endpoints × 3 AZ | 330 | 350 |
+| VPC interface endpoints | 13 endpoints × 3 AZ (S3 data also ~0.01 /GB) | 356 | 376 |
 | ALB | 1 shared ALB + LCUs | 80 | 150 |
 | AWS WAF | 1 ACL, 5 rules, 100 M → 250 M requests | 70 | 160 |
 | **RDS PostgreSQL** | compute + storage + cross-region backups | **504** | **2,010** |

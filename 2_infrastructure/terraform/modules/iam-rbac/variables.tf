@@ -15,6 +15,12 @@ variable "break_glass_principal_arns" {
   default     = []
 }
 
+variable "security_alert_emails" {
+  description = "On-call mailboxes notified when break-glass is used (each must confirm the SNS subscription)."
+  type        = list(string)
+  default     = []
+}
+
 variable "tags" {
   description = "Tags applied to all resources."
   type        = map(string)

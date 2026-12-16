@@ -58,6 +58,7 @@ variable "interface_endpoints" {
   default = [
     "ecr.api", "ecr.dkr", "sts", "secretsmanager", "logs", "monitoring",
     "ec2", "elasticloadbalancing", "sqs", "eks", "eks-auth", "kms",
+    "s3", # private IPs, so tenant NetworkPolicies can allow S3 by VPC CIDR (the gateway endpoint uses public IPs)
   ]
 }
 

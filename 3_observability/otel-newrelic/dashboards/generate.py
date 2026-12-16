@@ -95,7 +95,7 @@ platform_overview = dashboard(
             w("Cluster CPU usage vs allocatable %", "FROM Metric SELECT sum(k8s.node.cpu.usage) / sum(k8s.node.allocatable_cpu) * 100 AS 'CPU %' TIMESERIES", width=6),
             w("Nodes by pool / capacity type", "FROM Metric SELECT uniqueCount(node_name) WHERE metricName = 'karpenter_nodes_allocatable' FACET nodepool, capacity_type TIMESERIES", "stacked", width=6),
             w("Not-ready nodes", "FROM Metric SELECT uniqueCount(k8s.node.name) WHERE metricName = 'k8s.node.condition_ready' AND k8s.node.condition_ready = 0 TIMESERIES", width=4),
-            w("Karpenter provisioning errors", "FROM Metric SELECT rate(sum(karpenter_cloudprovider_errors), 5 minutes) FACET error TIMESERIES", width=4),
+            w("Karpenter provisioning errors", "FROM Metric SELECT rate(sum(karpenter_cloudprovider_errors_total), 5 minutes) FACET error TIMESERIES", width=4),
             w("Kyverno admission denials", "FROM Metric SELECT rate(sum(kyverno_policy_results), 5 minutes) WHERE rule_result = 'fail' FACET policy_name TIMESERIES", width=4),
         ]),
         ("Telemetry pipeline", [
@@ -161,7 +161,7 @@ cicd_dora = dashboard(
             w("Queue time p95 (s)", f"{PIPE} SELECT percentile(cicd.pipeline.run.queue_time, 95) FACET tenant.id TIMESERIES", width=6),
             w("Runs by result", f"FROM Metric SELECT sum(cicd.pipeline.runs) FACET cicd.pipeline.result TIMESERIES", "stacked", width=6),
             w("Slowest pipelines (7d)", f"{PIPE} SELECT max(cicd.pipeline.run.duration) / 60 AS 'max min', count(*) AS runs FACET tenant.id, cicd.pipeline.name SINCE 7 days ago LIMIT 15", "table", width=12),
-            w("ArgoCD sync failures", "FROM Metric SELECT sum(argocd_app_sync) WHERE phase != 'Succeeded' FACET tenant.id TIMESERIES", width=12),
+            w("ArgoCD sync failures", "FROM Metric SELECT sum(argocd_app_sync_total) WHERE phase != 'Succeeded' FACET tenant.id TIMESERIES", width=12),
         ]),
     ],
 )

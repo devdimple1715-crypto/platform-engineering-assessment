@@ -123,7 +123,7 @@ spec:
 ---
 # Source: tenant/templates/networkpolicies.yaml
 # 6) Egress to AWS APIs via VPC interface endpoints (in-VPC, 443) — STS, Secrets Manager,
-#    S3 gateway endpoint, KMS. Kept to the VPC CIDR so it cannot reach the internet.
+#    S3 (interface endpoint), KMS. Kept to the VPC CIDR so it cannot reach the internet.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -138,6 +138,12 @@ spec:
             cidr: 10.0.0.0/16
       ports:
         - { protocol: TCP, port: 443 }
+    # EKS Pod Identity agent (link-local, on the node): source of the workload's AWS credentials.
+    - to:
+        - ipBlock:
+            cidr: 169.254.170.23/32
+      ports:
+        - { protocol: TCP, port: 80 }
 ---
 # Source: tenant/templates/networkpolicies.yaml
 # 7) PostgreSQL on the RDS (database) subnets only.
@@ -159,6 +165,23 @@ spec:
             cidr: 10.0.6.0/24
       ports:
         - { protocol: TCP, port: 5432 }
+---
+# Source: tenant/templates/networkpolicies.yaml
+# 8b) Cross-tenant calls made BY this tenant. Default-deny applies on both sides, so the
+# callee must also list this tenant in its allowIngressFromNamespaces.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-to-declared-tenants
+  namespace: checkout
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: payments
 ---
 # Source: tenant/templates/quota.yaml
 apiVersion: v1

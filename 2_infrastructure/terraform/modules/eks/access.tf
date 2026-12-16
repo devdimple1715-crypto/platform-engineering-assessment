@@ -32,7 +32,9 @@ resource "aws_eks_access_entry" "platform_viewer" {
   cluster_name  = aws_eks_cluster.this.name
   principal_arn = each.value
   type          = "STANDARD"
-  tags          = var.tags
+  # Binds the platform-sre ClusterRole (k8s/platform/rbac): CRD reads + cordon/drain.
+  kubernetes_groups = ["platform:sre"]
+  tags              = var.tags
 }
 
 resource "aws_eks_access_policy_association" "platform_viewer" {

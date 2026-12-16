@@ -20,7 +20,7 @@ Related: [TRADEOFFS](TRADEOFFS.md) · [ADRs](docs/adr) · [SECURITY](SECURITY.md
 | Layer | Component | Choice | ADR |
 |-------|-----------|--------|-----|
 | Accounts | AWS Organizations | separate **dev** and **prod** accounts (plus shared-services for state/ECR replication later) | — |
-| Network | VPC 10.0.0.0/16 + **100.64.0.0/16 pod CIDR**, 3 AZs; public / private / pods / intra / database subnets; NAT per AZ; 13 VPC endpoints; flow logs | [0005](docs/adr/0005-networking-vpc-cni.md) |
+| Network | VPC 10.0.0.0/16 + **100.64.0.0/16 pod CIDR**, 3 AZs; public / private / pods / intra / database subnets; NAT per AZ; 14 VPC endpoints; flow logs | [0005](docs/adr/0005-networking-vpc-cni.md) |
 | Edge | Route 53 → **AWS WAF** (managed rules, Log4j, SQLi, IP reputation, rate limit) → shared **ALB** (AWS Load Balancer Controller, IP targets) | — |
 | Compute | **EKS 1.34** (private endpoint, API auth mode, KMS secrets) · core MNG (3× m7g.large, tainted) · **Karpenter** NodePools (shared spot / on-demand, dedicated per tenant) | [0002](docs/adr/0002-compute-eks-karpenter.md) |
 | Tenancy | Namespace per team + 10 isolation layers | [0001](docs/adr/0001-tenancy-model.md) |

@@ -14,6 +14,7 @@ permissions:
   contents: read
   id-token: write          # OIDC token for AWS
   security-events: write
+  actions: read            # telemetry job reads this run's timings
 
 env:
   AWS_REGION: eu-central-1
@@ -58,7 +59,7 @@ jobs:
         run: docker build --label "org.opencontainers.image.revision=${GITHUB_SHA}" -t "${{ steps.meta.outputs.image }}" .
 
       - name: Scan (fail on HIGH/CRITICAL)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0 (older tags were hijacked in CVE-2026-33634)
         with:
           image-ref: ${{ steps.meta.outputs.image }}
           severity: HIGH,CRITICAL
@@ -97,6 +98,9 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          repository: example-org/platform     # the emitter script lives in the platform repo
+          token: ${{ secrets.PLATFORM_REPO_TOKEN }} # read-only
       - name: Emit pipeline metrics (OTLP -> New Relic)
         env:
           OTLP_ENDPOINT: https://otlp.eu01.nr-data.net:4318

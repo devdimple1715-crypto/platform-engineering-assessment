@@ -18,6 +18,7 @@ quota:
   storage: 200Gi
 network:
   allowIngressFromNamespaces: []
+  allowEgressToNamespaces: [payments]      # payments must list checkout in allowIngressFromNamespaces
   allowEgressCidrs: []
 database:
   enabled: true

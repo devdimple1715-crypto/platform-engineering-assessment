@@ -111,6 +111,12 @@ variable "break_glass_principal_arns" {
   default     = []
 }
 
+variable "security_alert_emails" {
+  description = "On-call mailboxes notified when break-glass is used."
+  type        = list(string)
+  default     = []
+}
+
 variable "rds_instance_class" {
   description = "RDS instance class."
   type        = string

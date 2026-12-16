@@ -19,6 +19,7 @@ core_node_scaling        = { min = 3, desired = 3, max = 6 }
 platform_admin_role_arns   = ["arn:aws:iam::111122223333:role/aws-reserved/sso.amazonaws.com/eu-central-1/AWSReservedSSO_PlatformAdmin_0123456789abcdef"]
 platform_viewer_role_arns  = ["arn:aws:iam::111122223333:role/aws-reserved/sso.amazonaws.com/eu-central-1/AWSReservedSSO_SREReadOnly_0123456789abcdef"]
 break_glass_principal_arns = ["arn:aws:iam::111122223333:role/aws-reserved/sso.amazonaws.com/eu-central-1/AWSReservedSSO_PlatformLead_0123456789abcdef"]
+security_alert_emails      = ["platform-oncall@example.com"]
 
 rds_instance_class        = "db.r7g.large"
 rds_multi_az              = true
