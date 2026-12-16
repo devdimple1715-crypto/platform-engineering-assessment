@@ -7,7 +7,7 @@
 #   * file_storage dirs -> temp dir
 #   * k8s receivers auth_type serviceAccount -> none (no SA token outside a cluster)
 #   * k8sobjects receiver removed (it performs live API discovery during validation)
-#   * hostmetrics.root_path removed on non-Linux hosts (Linux-only option)
+#   * hostmetrics.root_path removed (/hostfs only exists inside the real DaemonSet)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DIR="$ROOT/3_observability/otel-newrelic/collector"
@@ -18,7 +18,7 @@ export MY_POD_IP=127.0.0.1 K8S_NODE_NAME=node CLUSTER_NAME=validate DEPLOY_ENV=c
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 
 USE_LOCAL=0; command -v otelcol-contrib >/dev/null && USE_LOCAL=1
-STRIP_ROOT_PATH=0; [[ "$(uname)" != "Linux" && $USE_LOCAL == 1 ]] && STRIP_ROOT_PATH=1
+STRIP_ROOT_PATH=1
 
 for f in "$DIR"/*.yaml; do
   out="$TMP/$(basename "$f")"
