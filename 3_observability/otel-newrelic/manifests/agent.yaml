@@ -30,7 +30,7 @@ spec:
         - operator: Exists          # every node incl. tainted dedicated/core pools
       containers:
         - name: otelcol
-          image: otel/opentelemetry-collector-contrib:0.120.1
+          image: otel/opentelemetry-collector-contrib:0.120.0
           args: ["--config=/conf/config.yaml"]
           env:
             - name: MY_POD_IP

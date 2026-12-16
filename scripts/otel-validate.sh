@@ -11,7 +11,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DIR="$ROOT/3_observability/otel-newrelic/collector"
-IMAGE="otel/opentelemetry-collector-contrib:0.120.1"
+IMAGE="otel/opentelemetry-collector-contrib:0.120.0"
 export MY_POD_IP=127.0.0.1 K8S_NODE_NAME=node CLUSTER_NAME=validate DEPLOY_ENV=ci \
        NEW_RELIC_LICENSE_KEY=dummy NEW_RELIC_LICENSE_KEY_PCI=dummy \
        KUBERNETES_SERVICE_HOST=127.0.0.1 KUBERNETES_SERVICE_PORT=443
